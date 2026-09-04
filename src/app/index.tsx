@@ -102,10 +102,10 @@ export default function HomeScreen() {
             onPress={() => router.push('/calendar')}
           />
           <ShortcutCard
-            icon="chart-donut"
-            title="Insights"
-            subtitle="Your patterns"
-            onPress={() => router.push('/insights')}
+            icon="star-outline"
+            title="Highlights"
+            subtitle="Last year, and the best of it"
+            onPress={() => router.push('/highlights')}
           />
         </View>
 

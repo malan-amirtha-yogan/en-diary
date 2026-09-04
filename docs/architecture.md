@@ -68,8 +68,13 @@ Violating any of these is a bug, not a preference.
   `gemini-3.6-flash`. `models.list()` returns 501 on this key, so probe a
   candidate with a one-word `generate_content` call rather than enumerating.
 
-Installed: `expo-sqlite`, `date-fns`, `@expo/vector-icons`. Still to add
-when the phase that needs it starts: `expo-secure-store`, `zustand`.
+Installed: `expo-sqlite`, `expo-secure-store`, `expo-notifications`,
+`date-fns`, `@expo/vector-icons`. Still to add when something actually needs
+it: `zustand`.
+
+Reminders are one daily local notification scheduled by the phone, identified
+by `en-diary-daily-reminder` so rescheduling can never leave two behind.
+Nothing about the entry is in it - a lock screen is not private.
 
 ---
 
@@ -118,9 +123,9 @@ with `href: null` and reached by pushing: Calendar and Insights from the two
 shortcut cards on Home, day detail from any entry row. Timeline and Settings
 are tab roots, so they carry no back button.
 
-Insights lives on a Home card because the flow reference gives it no other
-entry point. The reference's second Home card is "Last year / Highlights",
-which belongs to Phase 5; it takes that slot when it is built.
+The two Home shortcut cards are Calendar and Highlights, as in the flow
+reference. Insights lost its card to Highlights in Phase 5 and is reached from
+the chart icon in the Highlights header.
 
 `day/[id]` takes an **entry id, not a date**. Multiple entries per day are
 allowed and delete is per entry, so a date-keyed route cannot address them.
@@ -175,8 +180,8 @@ migration, since SQLite cannot alter a CHECK in place:
   "bike" as `vehicle` once and `object` next time, one entity silently
   becomes two and history splits. Resolution must match on `canonical_name`
   alone and reconcile the type.
-- **`events.currency` is nullable and unconstrained.** Phase 5 sums detected
-  spending, which is undefined across unknown or mixed currencies.
+- ~~**`events.currency` is nullable and unconstrained.**~~ Closed by migration
+  006, which constrains it to INR and ties it to the amount.
 
 Categories are a **closed** set of 10, defined in `src/constants/categories.ts`
 and enforced by a SQL CHECK in `events.category`. The colour pairs match the
@@ -281,9 +286,32 @@ Work one phase at a time. Do not start the next phase's work early.
   the neutral tile on each Home/Timeline row. Both need a dominant category
   per entry, which now exists as `events.category` but is not denormalised
   onto `entries`. Colour them when something needs it.
-- **Phase 4** — Embeddings, the four-tier retrieval router, Ask screen,
-  source chips.
-- **Phase 5** — Insights, app lock, reminders, entity pages.
+- **Phase 4 (done)** — Embeddings, the four-tier retrieval router, Ask screen,
+  source chips, the escalation log and the jest setup.
+- **Phase 5 (done, except app lock)** — Insights, reminders, entity pages and
+  the Highlights card.
+
+  **App lock is deliberately not built.** It was left out of Phase 5 on the
+  user's instruction; nothing else in the phase depends on it.
+
+  Three decisions taken during Phase 5:
+
+  **Highlights takes the second Home card, so Insights moves.** The flow
+  reference gives Home two shortcut cards and Phase 5 promised the second to
+  "Last year / Highlights". Insights therefore has no Home card any more and is
+  reached from the chart icon in the Highlights header. It is still its own
+  route and nothing about it changed.
+
+  **Currency is derived, not carried.** Migration 006 rebuilds `events` with
+  `CHECK (currency IS NULL OR currency = 'INR')` and a second CHECK binding
+  amount and currency together, and backfills INR onto every existing amount.
+  `src/db/repositories/events.ts` derives the value from the amount in one
+  place, so a writer cannot forget it again.
+
+  **One spend rule, in one file.** `SPEND_FILTER` in `src/lib/expense.ts` is the
+  SQL half and `isSpend` the JS half. Insights, tier 1 of Ask, the entity page
+  and day detail all use one or the other. They previously used three different
+  rules and produced three different totals for the same money.
 
 ---
 

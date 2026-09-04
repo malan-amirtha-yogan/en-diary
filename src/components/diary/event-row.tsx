@@ -12,13 +12,16 @@ import type { EventRecord } from '@/db/repositories/events';
 type Props = {
   event: EventRecord;
   onEdit?: () => void;
+  /** Given only where the entity page can be reached from, so the editor's
+   *  own list stays inert. */
+  onEntity?: (entityId: number) => void;
 };
 
 /**
  * The category tint is always accompanied by the time label, the amount or
  * the entity name, so the colour is never the only thing carrying meaning.
  */
-export function EventRow({ event, onEdit }: Props) {
+export function EventRow({ event, onEdit, onEntity }: Props) {
   const theme = useTheme();
   const scheme = useColorScheme();
   const meta = CATEGORY_META[event.category];
@@ -26,7 +29,11 @@ export function EventRow({ event, onEdit }: Props) {
 
   const time = formatEventTime(event);
   const amount = formatAmount(event.amount);
-  const detail = [amount, event.entityName].filter(Boolean).join(' · ');
+  const entityId = event.entityId;
+  const linkable = onEntity !== undefined && entityId !== null && event.entityName !== null;
+  // The name is pulled out of the detail line only when it is a link, so a
+  // row without an entity page reads exactly as it did before.
+  const detail = [amount, linkable ? null : event.entityName].filter(Boolean).join(' · ');
 
   return (
     <View style={styles.row}>
@@ -43,6 +50,16 @@ export function EventRow({ event, onEdit }: Props) {
           <ThemedText style={styles.detail} themeColor="textMuted">
             {detail}
           </ThemedText>
+        ) : null}
+        {linkable && entityId !== null ? (
+          <Pressable
+            onPress={() => onEntity?.(entityId)}
+            hitSlop={6}
+            accessibilityLabel={`About ${event.entityName}`}>
+            <ThemedText style={[styles.detail, { color: theme.accent }]}>
+              {event.entityName}
+            </ThemedText>
+          </Pressable>
         ) : null}
       </View>
 

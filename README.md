@@ -84,8 +84,9 @@ Setup, run and troubleshooting steps live in **[WORKBENCH.md](WORKBENCH.md)**.
 | 1 - Foundation, navigation, theme, SQLite, Write and Home | Done |
 | 2 - Calendar, day detail, Timeline, soft delete, JSON export | Done |
 | 3 - Gateway, extraction, processing queue, entity resolution, review | Done |
-| 4 - Embeddings, four-tier retrieval, Ask screen, source chips | In progress |
-| 5 - Insights, app lock, reminders, entity pages | Planned |
+| 4 - Embeddings, four-tier retrieval, Ask screen, source chips | Done |
+| 5 - Insights, Highlights, reminders, entity pages | Done |
+| App lock | Not built, by choice |
 
 ---
 

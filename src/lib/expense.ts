@@ -12,16 +12,22 @@ export type CategoryExpense = {
   count: number;
 };
 
+/**
+ * The one rule for what counts as spending, shared with the SQL in
+ * `SPEND_FILTER`. Every amount carries INR since migration 006, so the test
+ * is simply whether the writer wrote a number down - "spent a lot" has none
+ * and contributes nothing.
+ */
+export function isSpend(event: EventRecord): boolean {
+  return event.amount !== null;
+}
+
 export function expenseTotals(events: EventRecord[]): ExpenseTotals {
   let total = 0;
   let count = 0;
   for (const event of events) {
-    if (event.amount === null) continue;
-    // Single-currency app: only INR contributes to a meaningful total.
-    // Events without currency are from older extractions - include them so
-    // the total does not silently undercount what the user wrote.
-    if (event.currency !== null && event.currency !== 'INR') continue;
-    total += event.amount;
+    if (!isSpend(event)) continue;
+    total += event.amount ?? 0;
     count += 1;
   }
   return { total, count };
@@ -30,10 +36,9 @@ export function expenseTotals(events: EventRecord[]): ExpenseTotals {
 export function expenseByCategory(events: EventRecord[]): CategoryExpense[] {
   const map = new Map<Category, { total: number; count: number }>();
   for (const event of events) {
-    if (event.amount === null) continue;
-    if (event.currency !== null && event.currency !== 'INR') continue;
+    if (!isSpend(event)) continue;
     const current = map.get(event.category) ?? { total: 0, count: 0 };
-    current.total += event.amount;
+    current.total += event.amount ?? 0;
     current.count += 1;
     map.set(event.category, current);
   }
@@ -43,5 +48,8 @@ export function expenseByCategory(events: EventRecord[]): CategoryExpense[] {
 }
 
 export function hasExpenses(events: EventRecord[]): boolean {
-  return events.some((event) => event.amount !== null);
+  return events.some(isSpend);
 }
+
+/** The same rule as `isSpend`, for the queries that count in SQL. */
+export const SPEND_FILTER = "e.amount IS NOT NULL AND e.currency = 'INR'";

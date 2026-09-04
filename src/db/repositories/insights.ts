@@ -1,6 +1,7 @@
 import type { Category } from '@/constants/categories';
 import { getDatabase } from '@/db/database';
 import type { LocalDate } from '@/lib/date';
+import { SPEND_FILTER } from '@/lib/expense';
 
 /**
  * Everything Insights shows is counted by SQL over a date range. No model is
@@ -74,11 +75,7 @@ export async function countByCategory(range: DateRange): Promise<CategoryCount[]
 
 export type CategorySpend = { category: Category; total: number };
 
-/**
- * Only rupees. The app is single currency by design, so anything carrying a
- * different currency is left out rather than added to a total that would
- * then mean nothing.
- */
+/** Uses `SPEND_FILTER`, so this and every other total count the same rows. */
 export async function spendByCategory(range: DateRange): Promise<CategorySpend[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<{ category: Category; total: number }>(
@@ -87,8 +84,7 @@ export async function spendByCategory(range: DateRange): Promise<CategorySpend[]
      JOIN entries en ON en.id = e.entry_id
      WHERE en.status != 'deleted'
        AND e.event_date BETWEEN ? AND ?
-       AND e.amount IS NOT NULL
-       AND e.currency = 'INR'
+       AND ${SPEND_FILTER}
      GROUP BY e.category
      ORDER BY total DESC`,
     range.start,

@@ -1,5 +1,7 @@
 import { getDatabase } from '@/db/database';
-import type { EntityType } from '@/constants/categories';
+import type { Category, EntityType } from '@/constants/categories';
+import type { LocalDate } from '@/lib/date';
+import { SPEND_FILTER } from '@/lib/expense';
 
 const LEADING_WORDS = /^(the|a|an|my|our|your|his|her|their|its)\s+/;
 
@@ -119,5 +121,151 @@ export async function listVocabularyEntities(): Promise<
     id: row.id,
     name: row.name,
     aliases: row.aliases ? row.aliases.split(String.fromCharCode(31)) : [],
+  }));
+}
+
+export type EntitySummary = {
+  entity: EntityRecord;
+  aliases: string[];
+  events: number;
+  entries: number;
+  firstSeen: LocalDate | null;
+  lastSeen: LocalDate | null;
+  spend: number | null;
+};
+
+/**
+ * Everything the entity page states above the fold, counted rather than
+ * inferred. `firstSeen` is the earliest event date, not `entities.first_seen_at`
+ * - the latter is when the row was created, which is when the entry happened
+ * to be processed and says nothing about the writer's history.
+ */
+export async function getEntitySummary(id: number): Promise<EntitySummary | null> {
+  const entity = await getEntity(id);
+  if (!entity) return null;
+
+  const db = await getDatabase();
+
+  const row = await db.getFirstAsync<{
+    events: number;
+    entries: number;
+    first_seen: string | null;
+    last_seen: string | null;
+    spend: number | null;
+  }>(
+    `SELECT COUNT(*) AS events,
+            COUNT(DISTINCT e.entry_id) AS entries,
+            MIN(e.event_date) AS first_seen,
+            MAX(e.event_date) AS last_seen,
+            SUM(CASE WHEN ${SPEND_FILTER} THEN e.amount END) AS spend
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE e.entity_id = ? AND en.status != 'deleted'`,
+    id,
+  );
+
+  const aliases = await db.getAllAsync<{ alias: string }>(
+    'SELECT alias FROM entity_aliases WHERE entity_id = ? ORDER BY alias',
+    id,
+  );
+
+  return {
+    entity,
+    aliases: aliases.map((alias) => alias.alias),
+    events: row?.events ?? 0,
+    entries: row?.entries ?? 0,
+    firstSeen: row?.first_seen ?? null,
+    lastSeen: row?.last_seen ?? null,
+    spend: row?.spend ?? null,
+  };
+}
+
+export type EntityCategoryCount = { category: Category; count: number };
+
+export async function countEntityCategories(id: number): Promise<EntityCategoryCount[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<EntityCategoryCount>(
+    `SELECT e.category, COUNT(*) AS count
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE e.entity_id = ? AND en.status != 'deleted'
+     GROUP BY e.category
+     ORDER BY count DESC`,
+    id,
+  );
+}
+
+export type EntityEvent = {
+  id: number;
+  entryId: number;
+  entryDate: LocalDate;
+  entryTitle: string | null;
+  action: string;
+  category: Category;
+  amount: number | null;
+  sourceText: string;
+};
+
+/** The entity's own history, newest first, each row a tap back to its entry. */
+export async function listEntityEvents(id: number, limit = 100): Promise<EntityEvent[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: number;
+    entry_id: number;
+    entry_date: string;
+    entry_title: string | null;
+    action: string;
+    category: Category;
+    amount: number | null;
+    source_text: string;
+  }>(
+    `SELECT e.id, e.entry_id, en.entry_date, en.title AS entry_title,
+            e.action, e.category, e.amount, e.source_text
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE e.entity_id = ? AND en.status != 'deleted'
+     ORDER BY e.event_date DESC, e.id DESC
+     LIMIT ?`,
+    id,
+    limit,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    entryId: row.entry_id,
+    entryDate: row.entry_date,
+    entryTitle: row.entry_title,
+    action: row.action,
+    category: row.category,
+    amount: row.amount,
+    sourceText: row.source_text,
+  }));
+}
+
+/** The entity index: everyone and everything the diary knows, most seen first. */
+export async function listEntities(): Promise<
+  { id: number; name: string; type: EntityType; count: number; lastSeen: LocalDate | null }[]
+> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: number;
+    name: string;
+    type: EntityType;
+    count: number;
+    last_seen: string | null;
+  }>(
+    `SELECT en2.id, en2.name, en2.type, COUNT(e.id) AS count, MAX(e.event_date) AS last_seen
+     FROM entities en2
+     LEFT JOIN events e ON e.entity_id = en2.id
+     LEFT JOIN entries en ON en.id = e.entry_id AND en.status != 'deleted'
+     GROUP BY en2.id
+     HAVING count > 0
+     ORDER BY count DESC, en2.last_seen_at DESC`,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    type: row.type,
+    count: row.count,
+    lastSeen: row.last_seen,
   }));
 }

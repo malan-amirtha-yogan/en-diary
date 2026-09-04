@@ -135,7 +135,11 @@ export default function DayDetailScreen() {
             </View>
             <ExpenseSummary events={events} />
             {events.map((event) => (
-              <EventRow key={event.id} event={event} />
+              <EventRow
+                key={event.id}
+                event={event}
+                onEntity={(entityId) => router.push(`/entity/${entityId}`)}
+              />
             ))}
           </View>
         ) : null}

@@ -151,6 +151,28 @@ export async function listEntriesInRange(
 }
 
 /** Every distinct day that still has an entry, newest first. Feeds the streak. */
+/**
+ * The same calendar day in earlier years. Matched on the month and day of
+ * `entry_date`, which is a local date string, so this compares the writer's
+ * calendar rather than UTC's.
+ */
+export async function listEntriesOnMonthDay(
+  monthDay: string,
+  beforeYear: string,
+): Promise<Entry[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EntryRow>(
+    `SELECT ${SELECT_COLUMNS} FROM entries
+     WHERE status != 'deleted'
+       AND SUBSTR(entry_date, 6) = ?
+       AND SUBSTR(entry_date, 1, 4) < ?
+     ORDER BY entry_date DESC`,
+    monthDay,
+    beforeYear,
+  );
+  return rows.map(toEntry);
+}
+
 export async function listEntryDates(): Promise<LocalDate[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<{ entry_date: string }>(

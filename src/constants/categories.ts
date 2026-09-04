@@ -142,6 +142,18 @@ export const ENTITY_TYPES = [
 
 export type EntityType = (typeof ENTITY_TYPES)[number];
 
+/** Sentence case, for the entity page. The stored value is the lowercase one. */
+export const ENTITY_TYPE_LABEL: Record<EntityType, string> = {
+  person: 'Person',
+  place: 'Place',
+  vehicle: 'Vehicle',
+  object: 'Thing',
+  project: 'Project',
+  organization: 'Organization',
+  activity: 'Activity',
+  animal: 'Animal',
+};
+
 /**
  * Time-of-day bands. Used when the user wrote "in the evening" rather than
  * a clock time. NEVER derive a clock time from one of these — the whole

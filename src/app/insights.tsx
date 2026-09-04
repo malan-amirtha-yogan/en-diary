@@ -162,14 +162,23 @@ export default function InsightsScreen() {
               </ThemedText>
               <View style={styles.pills}>
                 {entities.map((entity) => (
-                  <View
+                  <Pressable
                     key={entity.id}
-                    style={[styles.pill, { backgroundColor: theme.backgroundElement }]}>
+                    onPress={() => router.push(`/entity/${entity.id}`)}
+                    accessibilityLabel={`${entity.name}, ${entity.count} mentions`}
+                    style={({ pressed }) => [
+                      styles.pill,
+                      {
+                        backgroundColor: pressed
+                          ? theme.backgroundSelected
+                          : theme.backgroundElement,
+                      },
+                    ]}>
                     <ThemedText type="small">{entity.name}</ThemedText>
                     <ThemedText type="small" themeColor="textMuted">
                       {entity.count}
                     </ThemedText>
-                  </View>
+                  </Pressable>
                 ))}
               </View>
             </View>

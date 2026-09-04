@@ -1,5 +1,6 @@
 import { getDatabase } from '@/db/database';
 import { formatAmount, formatDayMonth, formatEventTime, type LocalDate } from '@/lib/date';
+import { SPEND_FILTER } from '@/lib/expense';
 import type { StructuredQuery } from '@/services/search/parser';
 import type { Answer, AnswerSource } from '@/types/answer';
 
@@ -140,7 +141,7 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
     `SELECT SUM(e.amount) AS total, COUNT(DISTINCT e.entry_id) AS entries
      FROM events e
      JOIN entries en ON en.id = e.entry_id
-     WHERE ${where.clause} AND e.amount IS NOT NULL`,
+     WHERE ${where.clause} AND ${SPEND_FILTER}`,
     ...where.params,
   );
 
@@ -151,7 +152,7 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
     `SELECT e.entry_id, en.entry_date, en.title, e.source_text AS snippet
      FROM events e
      JOIN entries en ON en.id = e.entry_id
-     WHERE ${where.clause} AND e.amount IS NOT NULL
+     WHERE ${where.clause} AND ${SPEND_FILTER}
      ORDER BY e.event_date DESC
      LIMIT ${SOURCE_LIMIT}`,
     ...where.params,

@@ -7,7 +7,14 @@ import { useColorTheme } from '@/hooks/use-theme';
 
 /** Reachable by pushing, not by a tab. Flat routing makes them siblings in
  *  this navigator, so each is hidden and hides the bar while open. */
-const PUSHED_ROUTES = ['calendar', 'insights', 'review', 'day/[id]'] as const;
+const PUSHED_ROUTES = [
+  'calendar',
+  'insights',
+  'highlights',
+  'review',
+  'day/[id]',
+  'entity/[id]',
+] as const;
 
 export default function AppTabs() {
   const colors = Colors[useColorTheme()];

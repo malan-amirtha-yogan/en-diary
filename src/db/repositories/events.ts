@@ -38,6 +38,18 @@ type EventRow = {
   is_user_verified: number;
 };
 
+/**
+ * En Diary is single currency, so currency is derived from the amount rather
+ * than carried alongside it. Migration 006 makes that a CHECK, so a writer
+ * that forgets it now fails loudly instead of producing an amount no total
+ * can agree on.
+ */
+export const CURRENCY = 'INR';
+
+function currencyFor(amount: number | null): string | null {
+  return amount === null ? null : CURRENCY;
+}
+
 function toEvent(row: EventRow): EventRecord {
   return {
     id: row.id,
@@ -113,7 +125,7 @@ export async function replaceEventsForEntry(
         event.action,
         event.category,
         event.amount,
-        event.currency,
+        currencyFor(event.amount),
         event.eventDate,
         event.timeValue,
         event.timeGranularity,
@@ -153,7 +165,10 @@ export async function updateEvent(id: number, patch: EventPatch): Promise<void> 
 
   if (patch.action !== undefined) push('action', patch.action);
   if (patch.category !== undefined) push('category', patch.category);
-  if (patch.amount !== undefined) push('amount', patch.amount);
+  if (patch.amount !== undefined) {
+    push('amount', patch.amount);
+    push('currency', currencyFor(patch.amount));
+  }
   if (patch.timeGranularity !== undefined) push('time_granularity', patch.timeGranularity);
   if (patch.timeValue !== undefined) push('time_value', patch.timeValue);
   if (patch.period !== undefined) push('period', patch.period);
