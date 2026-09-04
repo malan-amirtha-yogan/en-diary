@@ -1,0 +1,172 @@
+import type { Category, EntityType, Period, TimeGranularity } from '@/constants/categories';
+import { getDatabase } from '@/db/database';
+import { resolveEntity } from '@/db/repositories/entities';
+import type { LocalDate } from '@/lib/date';
+import type { ExtractedEvent } from '@/types/extraction';
+
+export type EventRecord = {
+  id: number;
+  entryId: number;
+  entityId: number | null;
+  entityName: string | null;
+  action: string;
+  category: Category;
+  amount: number | null;
+  currency: string | null;
+  eventDate: LocalDate;
+  timeValue: string | null;
+  timeGranularity: TimeGranularity;
+  period: Period | null;
+  sourceText: string;
+  isUserVerified: boolean;
+};
+
+type EventRow = {
+  id: number;
+  entry_id: number;
+  entity_id: number | null;
+  entity_name: string | null;
+  action: string;
+  category: Category;
+  amount: number | null;
+  currency: string | null;
+  event_date: string;
+  time_value: string | null;
+  time_granularity: TimeGranularity;
+  period: Period | null;
+  source_text: string;
+  is_user_verified: number;
+};
+
+function toEvent(row: EventRow): EventRecord {
+  return {
+    id: row.id,
+    entryId: row.entry_id,
+    entityId: row.entity_id,
+    entityName: row.entity_name,
+    action: row.action,
+    category: row.category,
+    amount: row.amount,
+    currency: row.currency,
+    eventDate: row.event_date,
+    timeValue: row.time_value,
+    timeGranularity: row.time_granularity,
+    period: row.period,
+    sourceText: row.source_text,
+    isUserVerified: row.is_user_verified === 1,
+  };
+}
+
+export async function listEventsForEntry(entryId: number): Promise<EventRecord[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EventRow>(
+    `SELECT e.id, e.entry_id, e.entity_id, en.name AS entity_name, e.action, e.category,
+            e.amount, e.currency, e.event_date, e.time_value, e.time_granularity,
+            e.period, e.source_text, e.is_user_verified
+     FROM events e
+     LEFT JOIN entities en ON en.id = e.entity_id
+     WHERE e.entry_id = ?
+     ORDER BY e.id`,
+    entryId,
+  );
+  return rows.map(toEvent);
+}
+
+/**
+ * Replaces an entry's extracted events. Rows the user has edited are kept:
+ * `is_user_verified = 1` means a person corrected the machine, and
+ * reprocessing must not undo that.
+ */
+export async function replaceEventsForEntry(
+  entryId: number,
+  events: ExtractedEvent[],
+): Promise<void> {
+  const db = await getDatabase();
+  const now = new Date().toISOString();
+
+  // Entity resolution happens before the transaction: each resolve is itself
+  // a read plus a write, and nesting those inside would hold the write lock
+  // across the whole batch.
+  const resolved = await Promise.all(
+    events.map(async (event) => ({
+      event,
+      entityId: event.entityName
+        ? await resolveEntity(event.entityName, event.entityType ?? 'object', now)
+        : null,
+    })),
+  );
+
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'DELETE FROM events WHERE entry_id = ? AND is_user_verified = 0',
+      entryId,
+    );
+
+    for (const { event, entityId } of resolved) {
+      await db.runAsync(
+        `INSERT INTO events (entry_id, entity_id, action, category, amount, currency,
+                             event_date, time_value, time_granularity, period,
+                             source_text, confidence, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        entryId,
+        entityId,
+        event.action,
+        event.category,
+        event.amount,
+        event.currency,
+        event.eventDate,
+        event.timeValue,
+        event.timeGranularity,
+        event.period,
+        event.sourceText,
+        event.confidence,
+        now,
+      );
+    }
+  });
+}
+
+export type EventPatch = {
+  action?: string;
+  category?: Category;
+  amount?: number | null;
+  timeGranularity?: TimeGranularity;
+  timeValue?: string | null;
+  period?: Period | null;
+  entityName?: string | null;
+  entityType?: EntityType;
+};
+
+/**
+ * A hand edit always sets `is_user_verified = 1`, which is what protects the
+ * row from being replaced the next time the entry is processed.
+ */
+export async function updateEvent(id: number, patch: EventPatch): Promise<void> {
+  const db = await getDatabase();
+  const sets: string[] = [];
+  const values: (string | number | null)[] = [];
+
+  const push = (column: string, value: string | number | null) => {
+    sets.push(`${column} = ?`);
+    values.push(value);
+  };
+
+  if (patch.action !== undefined) push('action', patch.action);
+  if (patch.category !== undefined) push('category', patch.category);
+  if (patch.amount !== undefined) push('amount', patch.amount);
+  if (patch.timeGranularity !== undefined) push('time_granularity', patch.timeGranularity);
+  if (patch.timeValue !== undefined) push('time_value', patch.timeValue);
+  if (patch.period !== undefined) push('period', patch.period);
+
+  if (patch.entityName !== undefined) {
+    const entityId = patch.entityName
+      ? await resolveEntity(patch.entityName, patch.entityType ?? 'object', new Date().toISOString())
+      : null;
+    push('entity_id', entityId);
+  }
+
+  push('is_user_verified', 1);
+  values.push(id);
+
+  await db.runAsync(`UPDATE events SET ${sets.join(', ')} WHERE id = ?`, ...values);
+}
