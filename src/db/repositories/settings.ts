@@ -26,5 +26,3 @@ export async function setSetting(key: string, value: string): Promise<void> {
 export const SETTING_USER_NAME = 'user_name';
 export const SETTING_THEME = 'theme_mode';
 export const SETTING_AVATAR_URI = 'user_avatar_uri';
-export const SETTING_REMINDER_ENABLED = 'reminder_enabled';
-export const SETTING_REMINDER_TIME = 'reminder_time';

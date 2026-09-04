@@ -7,7 +7,6 @@ import AppTabs from '@/components/app-tabs';
 import { getDatabase } from '@/db/database';
 import { useColorTheme } from '@/hooks/use-theme';
 import { resume } from '@/services/processing/queue';
-import { resumeReminder } from '@/services/reminders';
 import { loadThemeMode } from '@/store/theme';
 
 SplashScreen.preventAutoHideAsync();
@@ -24,9 +23,6 @@ export default function RootLayout() {
         await getDatabase();
         await loadThemeMode();
         await resume();
-        // A daily trigger survives a restart but not a reinstall, and the
-        // phone is the only place this schedule lives.
-        await resumeReminder();
       } finally {
         setReady(true);
         await SplashScreen.hideAsync();

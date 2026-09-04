@@ -85,8 +85,8 @@ Setup, run and troubleshooting steps live in **[WORKBENCH.md](WORKBENCH.md)**.
 | 2 - Calendar, day detail, Timeline, soft delete, JSON export | Done |
 | 3 - Gateway, extraction, processing queue, entity resolution, review | Done |
 | 4 - Embeddings, four-tier retrieval, Ask screen, source chips | Done |
-| 5 - Insights, Highlights, reminders, entity pages | Done |
-| App lock | Not built, by choice |
+| 5 - Insights, Highlights, entity pages | Done |
+| App lock and reminders | Not built, by choice |
 
 ---
 

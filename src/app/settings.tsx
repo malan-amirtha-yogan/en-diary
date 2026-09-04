@@ -1,6 +1,6 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useEffect, useState } from 'react';
-import { Alert, Image, Pressable, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -25,21 +25,11 @@ import {
 } from '@/services/ai/config';
 import { backfillEmbeddings } from '@/services/ai/embeddings';
 import { exportEntriesToJson } from '@/services/export/json';
-import {
-  DEFAULT_REMINDER_TIME,
-  formatTime,
-  getReminder,
-  parseTime,
-  setReminder,
-} from '@/services/reminders';
 import { clearQueue } from '@/services/processing/queue';
 import { formatShortDate } from '@/lib/date';
 import { setThemeMode, type ThemeMode } from '@/store/theme';
 import { currentStreak } from '@/lib/streak';
 import type { Entry } from '@/types/entry';
-
-/** A few sensible hours, so the common case is one tap and no typing. */
-const REMINDER_PRESETS = ['08:00', '13:00', '21:00', '22:30'];
 
 const MODE_LABEL: Record<ThemeMode, string> = {
   system: 'System',
@@ -63,10 +53,6 @@ export default function SettingsScreen() {
   const [queue, setQueue] = useState<Entry[]>([]);
   const [indexing, setIndexing] = useState(false);
   const [indexNote, setIndexNote] = useState<string | null>(null);
-  const [reminderOn, setReminderOn] = useState(false);
-  const [reminderTime, setReminderTime] = useState(DEFAULT_REMINDER_TIME);
-  const [customTime, setCustomTime] = useState('');
-  const [reminderNote, setReminderNote] = useState<string | null>(null);
   const [log, setLog] = useState<ProcessingLogRecord[]>([]);
 
   // The queue writes to SQLite, not to this screen, so the tick is what tells
@@ -92,13 +78,12 @@ export default function SettingsScreen() {
     let active = true;
 
     (async () => {
-      const [storedName, dates, url, storedSecret, storedAvatar, reminder] = await Promise.all([
+      const [storedName, dates, url, storedSecret, storedAvatar] = await Promise.all([
         getSetting(SETTING_USER_NAME),
         listEntryDates(),
         getBackendUrl(),
         getApiSecret(),
         getAvatarUri(),
-        getReminder(),
       ]);
       if (!active) return;
       setName(storedName ?? '');
@@ -106,40 +91,12 @@ export default function SettingsScreen() {
       setGatewayUrl(url ?? '');
       setSecret(storedSecret ?? '');
       setAvatarUri(storedAvatar);
-      setReminderOn(reminder.enabled);
-      setReminderTime(reminder.time);
     })();
 
     return () => {
       active = false;
     };
   }, []);
-
-  /**
-   * The switch follows the phone, not the tap: `setReminder` returns what was
-   * actually scheduled, so a declined permission leaves the switch off rather
-   * than promising a reminder that will never arrive.
-   */
-  const applyReminder = async (enabled: boolean, time: string) => {
-    const applied = await setReminder({ enabled, time });
-    setReminderOn(applied.enabled);
-    setReminderTime(applied.time);
-    setReminderNote(
-      enabled && !applied.enabled
-        ? 'Android is not allowing notifications for En Diary. Turn them on in system settings, then try again.'
-        : null,
-    );
-  };
-
-  const onCustomTime = () => {
-    const value = customTime.trim();
-    if (!parseTime(value)) {
-      setReminderNote('Use a 24 hour time, like 21:30.');
-      return;
-    }
-    setCustomTime('');
-    void applyReminder(reminderOn, value);
-  };
 
   const onEditAvatar = () => {
     const options: { text: string; style?: 'default' | 'cancel' | 'destructive'; onPress?: () => void }[] = [
@@ -295,77 +252,6 @@ export default function SettingsScreen() {
               </ThemedText>
             </Pressable>
           ))}
-        </View>
-
-        <ThemedText style={styles.sectionLabel} themeColor="textMuted">
-          Reminder
-        </ThemedText>
-        <View style={[styles.field, { backgroundColor: theme.backgroundElement }]}>
-          <View style={styles.reminderRow}>
-            <View style={styles.reminderText}>
-              <ThemedText type="smallBold">Daily nudge</ThemedText>
-              <ThemedText type="small" themeColor="textMuted">
-                {reminderOn ? `Every day at ${formatTime(reminderTime)}` : 'Off'}
-              </ThemedText>
-            </View>
-            <Switch
-              value={reminderOn}
-              onValueChange={(next) => void applyReminder(next, reminderTime)}
-              accessibilityLabel="Daily writing reminder"
-            />
-          </View>
-
-          <View style={styles.times}>
-            {REMINDER_PRESETS.map((preset) => (
-              <Pressable
-                key={preset}
-                onPress={() => void applyReminder(reminderOn, preset)}
-                accessibilityRole="radio"
-                accessibilityState={{ selected: reminderTime === preset }}
-                style={[
-                  styles.time,
-                  {
-                    borderColor: reminderTime === preset ? theme.accent : theme.border,
-                    backgroundColor:
-                      reminderTime === preset ? theme.backgroundSelected : 'transparent',
-                  },
-                ]}>
-                <ThemedText
-                  type="small"
-                  themeColor={reminderTime === preset ? 'text' : 'textMuted'}>
-                  {formatTime(preset)}
-                </ThemedText>
-              </Pressable>
-            ))}
-          </View>
-
-          <View style={styles.customTime}>
-            <TextInput
-              style={[styles.input, { color: theme.text, borderColor: theme.border, flex: 1 }]}
-              value={customTime}
-              onChangeText={setCustomTime}
-              placeholder="Another time, as 21:30"
-              placeholderTextColor={theme.textMuted}
-              keyboardType="numbers-and-punctuation"
-              returnKeyType="done"
-              onSubmitEditing={onCustomTime}
-            />
-            <Pressable
-              onPress={onCustomTime}
-              style={({ pressed }) => [
-                styles.smallButton,
-                { backgroundColor: pressed ? theme.backgroundSelected : theme.accent },
-              ]}>
-              <ThemedText type="smallBold" themeColor="accentText">
-                Set
-              </ThemedText>
-            </Pressable>
-          </View>
-
-          <ThemedText type="small" themeColor="textMuted">
-            {reminderNote ??
-              'The reminder says only that it is time to write. Nothing you wrote appears on the lock screen.'}
-          </ThemedText>
         </View>
 
         <ThemedText style={styles.sectionLabel} themeColor="textMuted">
@@ -562,7 +448,7 @@ export default function SettingsScreen() {
         </Pressable>
 
         <ThemedText style={styles.note} themeColor="textMuted">
-          App lock and tag management arrive in a later phase.
+          App lock, reminders and tag management arrive in a later phase.
         </ThemedText>
       </ScrollView>
     </SafeAreaView>
@@ -612,33 +498,5 @@ const styles = StyleSheet.create({
   field: { borderRadius: Radius.small, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: 2 },
   fieldLabel: Typography.caption,
   fieldInput: { ...Typography.body, paddingVertical: Spacing.one },
-  reminderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.three,
-    paddingVertical: Spacing.one,
-  },
-  reminderText: { flex: 1, gap: 1 },
-  times: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two, paddingTop: Spacing.one },
-  time: {
-    paddingVertical: 6,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Radius.small,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  customTime: { flexDirection: 'row', alignItems: 'center', gap: Spacing.two, paddingTop: Spacing.two },
-  input: {
-    ...Typography.body,
-    borderRadius: Radius.small,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: Spacing.three,
-    paddingVertical: Spacing.two,
-  },
-  smallButton: {
-    paddingVertical: Spacing.two,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Radius.small,
-  },
   note: { ...Typography.caption, paddingHorizontal: Spacing.two, paddingTop: Spacing.three },
 });

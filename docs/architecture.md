@@ -68,13 +68,9 @@ Violating any of these is a bug, not a preference.
   `gemini-3.6-flash`. `models.list()` returns 501 on this key, so probe a
   candidate with a one-word `generate_content` call rather than enumerating.
 
-Installed: `expo-sqlite`, `expo-secure-store`, `expo-notifications`,
-`date-fns`, `@expo/vector-icons`. Still to add when something actually needs
-it: `zustand`.
-
-Reminders are one daily local notification scheduled by the phone, identified
-by `en-diary-daily-reminder` so rescheduling can never leave two behind.
-Nothing about the entry is in it - a lock screen is not private.
+Installed: `expo-sqlite`, `expo-secure-store`, `date-fns`,
+`@expo/vector-icons`. Still to add when something actually needs it:
+`zustand`, and `expo-notifications` if reminders come back.
 
 ---
 
@@ -288,11 +284,13 @@ Work one phase at a time. Do not start the next phase's work early.
   onto `entries`. Colour them when something needs it.
 - **Phase 4 (done)** — Embeddings, the four-tier retrieval router, Ask screen,
   source chips, the escalation log and the jest setup.
-- **Phase 5 (done, except app lock)** — Insights, reminders, entity pages and
-  the Highlights card.
+- **Phase 5 (partly done)** — Insights, entity pages and the Highlights card.
 
-  **App lock is deliberately not built.** It was left out of Phase 5 on the
-  user's instruction; nothing else in the phase depends on it.
+  **App lock and reminders are deliberately not built.** Both were dropped from
+  Phase 5 on the user's instruction; nothing else in the phase depends on
+  either. Reminders were built and then removed - `expo-notifications` is not
+  dependable in Expo Go on Android, and the phase does not need a development
+  build to be useful. Revisit with a development build.
 
   Three decisions taken during Phase 5:
 
