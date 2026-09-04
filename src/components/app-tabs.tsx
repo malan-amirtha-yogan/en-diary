@@ -23,6 +23,9 @@ export default function AppTabs() {
     <Tabs
       screenOptions={{
         headerShown: false,
+        // Otherwise the bar sits between the composer and the keyboard, and
+        // the padding above has to guess its height.
+        tabBarHideOnKeyboard: true,
         tabBarActiveTintColor: colors.accent,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: Typography.tabLabel,

@@ -2,7 +2,6 @@ import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -115,9 +114,8 @@ export default function AskScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* 'padding' on Android too: edge-to-edge stopped the window resizing for the keyboard, which is what used to move the composer clear of it. */}
+      <KeyboardAvoidingView style={styles.container} behavior="padding">
         <ThemedText style={styles.heading}>Ask your diary</ThemedText>
 
         <ScrollView

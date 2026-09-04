@@ -3,7 +3,6 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   StyleSheet,
   TextInput,
@@ -158,9 +157,8 @@ export default function WriteScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      {/* Both platforms, for the reason in search.tsx: edge-to-edge means Android no longer resizes the window for the keyboard. */}
+      <KeyboardAvoidingView style={styles.container} behavior="padding">
         <View style={styles.header}>
           <ThemedText type="small" themeColor="textSecondary">
             {formatShortDate(entryDate)}
