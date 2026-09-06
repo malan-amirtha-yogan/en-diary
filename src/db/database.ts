@@ -107,10 +107,15 @@ async function verifySchema(db: SQLite.SQLiteDatabase, version: number): Promise
     const present = new Set(columns.map((column) => column.name));
     const missing = required.filter((column) => !present.has(column));
     if (missing.length > 0) {
+      // Deliberately does NOT tell anyone to clear app data. The phone is the
+      // only copy - the gateway stores nothing and there is no import - so
+      // wiping it to fix a schema problem trades a recoverable bug for
+      // permanent data loss. The fix is a migration, not a reset.
       throw new Error(
         `Database says version ${version} but ${table} is missing ${missing.join(', ')}. ` +
-          `The schema and the version stamp disagree. Clear the app's data to rebuild it ` +
-          `(Expo Go: app info, storage, clear), which loses local entries - export first if they matter.`,
+          `The schema and the version stamp disagree, which is a migration bug. ` +
+          `Your entries are still in the database - do not clear the app's data. ` +
+          `Export from Settings first, then fix the migration.`,
       );
     }
   }
