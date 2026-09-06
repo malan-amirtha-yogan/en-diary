@@ -326,47 +326,48 @@ PRAGMA user_version = 5;
 -- Adds events.amount_direction: whether money moved out or in.
 --
 -- Why: amount carried no direction, so every number the writer mentioned was
--- counted as spending. "Salary credited 30000" and "spent 30000" produced the
--- same row, and Day detail, Insights and the tier-1 "how much did I spend"
--- answer all reported money coming in as money going out. A total that is
--- wrong by twice the amount is worse than no total.
+-- counted as spending. "Salary credited 9355" and "spent 760 on the bus fare"
+-- produced the same row, and Day detail, Insights and the tier-1 "how much did
+-- I spend" answer all reported money coming in as money going out. A total
+-- that is wrong by twice the amount is worse than no total.
 --
--- ADD COLUMN rather than a table rebuild: this adds a CHECK on a new column,
--- which SQLite allows, instead of altering an existing one, which it does not.
+-- NO CHECK CONSTRAINT, deliberately. The first version of this statement
+-- carried CHECK (amount_direction IN ('spent','received')) and on a real
+-- device it did not apply - while this migration's own PRAGMA user_version
+-- committed, leaving a database that claimed version 6 with no such column
+-- and every later migration failing against it. The values are enforced where
+-- they are produced instead: normalize.py on the gateway, toAmountDirection
+-- in the app, and the importer's parser. A constraint that silently does not
+-- apply is worth less than one the code actually holds to.
 --
 -- NOTHING ELSE BELONGS IN THIS FILE. The runner hands a whole migration to
--- one execAsync, and expo-sqlite prepares that batch before it runs it, so a
--- statement naming a column the batch itself is about to add fails to prepare
--- against the schema as it stands now. The backfill and the index reference
--- amount_direction, so they wait for 007, by which point this has committed.
+-- one execAsync, and a statement naming a column the same batch is adding
+-- fails to prepare against the schema as it stands. The index waits for 007.
 
-ALTER TABLE events ADD COLUMN amount_direction TEXT
-    CHECK (amount_direction IS NULL OR amount_direction IN ('spent', 'received'));
+ALTER TABLE events ADD COLUMN amount_direction TEXT;
 
 PRAGMA user_version = 6;
 `,
   // 007_amount_direction_backfill.sql
   `-- En Diary — migration 007
 --
--- Backfills events.amount_direction and indexes it. Separate from 006 because
--- both statements name the column 006 adds, and a migration is prepared as one
--- batch against the schema as it stands before it runs.
+-- Indexes events.amount_direction. Separate from 006 because it names the
+-- column 006 adds, and a migration is prepared as one batch against the
+-- schema as it stands before it runs.
 --
--- Every existing amount was extracted as spending and displayed as spending,
--- so 'spent' is what the user has already been shown. Leaving them NULL would
--- be more honest about what the model was never asked, but it would silently
--- change totals they have already seen, which is worse. Reprocessing an entry
--- re-reads the direction from the text and corrects the rows that were credits.
+-- IT DOES NOT BACKFILL. An earlier version stamped every existing amount as
+-- 'spent', on the reasoning that spending is what those rows had already been
+-- displayed as. That reasoning was wrong, and the diary it was about to run
+-- against proves it: of three amounts on file, one is "9355 credited to my
+-- account for Salary". Blanket 'spent' would have reported over ten thousand
+-- rupees of spending on a day the writer was paid - the very bug this column
+-- exists to fix, reintroduced by the migration meant to fix it.
 --
--- Only rows that carry an amount. A row with no amount has no direction to
--- have, and stamping one would invent a fact about money that was never
--- mentioned.
+-- So old amounts keep a NULL direction, which is what they honestly are: the
+-- model was never asked which way they went. NULL is counted in neither
+-- total and reported on its own, and the event editor can set it by hand.
+-- Never invent precision the writer did not write.
 
-UPDATE events SET amount_direction = 'spent'
-    WHERE amount IS NOT NULL AND amount_direction IS NULL;
-
--- Spending questions filter on this before they sum, so it is worth indexing
--- next to the date every such query already orders by.
 CREATE INDEX IF NOT EXISTS idx_events_direction
     ON events (amount_direction, event_date DESC);
 

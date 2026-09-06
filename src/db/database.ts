@@ -47,6 +47,8 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   // apart. One line per launch is worth it.
   console.log(`[db] schema at version ${applied}, code expects ${MIGRATIONS.length}`);
 
+  await repairMissingColumns(db);
+
   if (applied >= MIGRATIONS.length) {
     // The stamp says migrated, so anything missing now is a database whose
     // version ran ahead of its schema - a migration that stamped its version
@@ -89,6 +91,46 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   const after = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   console.log(`[db] migrated ${applied} -> ${after?.user_version ?? 0}`);
   await verifySchema(db, after?.user_version ?? 0);
+}
+
+/**
+ * Columns that must exist, added straight in if they do not.
+ *
+ * SQL has no ADD COLUMN IF NOT EXISTS, so a migration that adds one can only
+ * be run when the version stamp says it has not been. That is fine right up
+ * until the stamp is wrong - and on a real device it was: migration 006's
+ * `PRAGMA user_version = 6` committed while its `ALTER TABLE` did not, and
+ * the database sat at version 6 with no such column, every launch failing the
+ * next migration against it. No migration could fix that, because as far as
+ * the stamp was concerned 006 had already run.
+ *
+ * This checks the table rather than the number. It is idempotent, it runs
+ * before the migration loop, and on a healthy database it does nothing.
+ */
+const REPAIRABLE_COLUMNS: { table: string; column: string; definition: string }[] = [
+  // Plain TEXT, no CHECK: the CHECK is what did not survive on that device,
+  // and the values are enforced in code on every path that writes them.
+  { table: 'events', column: 'amount_direction', definition: 'TEXT' },
+];
+
+async function repairMissingColumns(db: SQLite.SQLiteDatabase): Promise<void> {
+  for (const { table, column, definition } of REPAIRABLE_COLUMNS) {
+    const tables = await db.getAllAsync<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+      table,
+    );
+    // Nothing to repair before the table that would hold it exists. A fresh
+    // install has no tables at all and gets the column from the migration.
+    if (tables.length === 0) continue;
+
+    const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+    if (columns.some((existing) => existing.name === column)) continue;
+
+    // One statement, its own call. Nothing in the batch can depend on a
+    // schema this same batch is changing.
+    console.warn(`[db] ${table}.${column} is missing; adding it`);
+    await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
 }
 
 /**
