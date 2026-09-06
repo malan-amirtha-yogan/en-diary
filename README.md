@@ -33,6 +33,40 @@ See [LICENSE](LICENSE) for the full notice.
 
 ---
 
+## Who it is for, and where it is going
+
+**Right now this is built for one person: its owner.** Every decision so far
+assumes a single user on a single phone — one shared secret instead of accounts,
+a gateway that stores nothing instead of a backend that knows who you are, and a
+database that lives on the device and nowhere else.
+
+That is deliberate, and it is the first stage rather than the final shape.
+
+The plan is to **live with it first and generalise it second.** The owner uses
+it daily, finds out which parts actually earn their place, and only then opens
+it up for other people to use. Building the multi-user version before knowing
+which single-user version is worth keeping would mean carrying the wrong
+abstractions into it.
+
+So, while the project is in this stage:
+
+- **Features are judged by daily use, not by completeness.** Something that
+  sounds good on paper waits until it is missed in practice.
+- **Single-user assumptions are allowed** — but they are written down where they
+  are made, so the later work knows what it has to undo. The clearest of them is
+  in [docs/architecture.md](docs/architecture.md#dont): no auth, no accounts, no
+  sync. That entry is a statement about this stage, not a permanent rule.
+- **Nothing that would be hard to reverse gets built for a hypothetical second
+  user.** No server-side journal database, in particular — the phone stays the
+  source of truth.
+
+When the app is opened up, the parts that will need real work are already known:
+accounts and per-user isolation, sync and multi-device conflict handling, and a
+key model where each user's Gemini usage is metered separately. None of that is
+started, and none of it should be started early.
+
+---
+
 ## What it does
 
 - **Write** - one paragraph a day, autosaved to the phone as you type.
@@ -47,6 +81,12 @@ See [LICENSE](LICENSE) for the full notice.
   wherever SQL can answer them, and every AI answer carries source chips back to
   the entries it used.
 - **Export** - the whole journal as JSON through the system share sheet.
+- **Undo a delete** - deleting moves an entry to a trash you can restore from.
+  Restoring returns what you wrote; the summary and events are rebuilt by
+  summarizing again.
+- **Learn from hard questions** - every question the offline answer could not
+  handle is logged and shown grouped by frequency, so the repeated ones become
+  the next rules to teach it.
 
 ## Principles the code holds to
 
@@ -84,8 +124,14 @@ Setup, run and troubleshooting steps live in **[WORKBENCH.md](WORKBENCH.md)**.
 | 1 - Foundation, navigation, theme, SQLite, Write and Home | Done |
 | 2 - Calendar, day detail, Timeline, soft delete, JSON export | Done |
 | 3 - Gateway, extraction, processing queue, entity resolution, review | Done |
-| 4 - Embeddings, four-tier retrieval, Ask screen, source chips | In progress |
-| 5 - Insights, app lock, reminders, entity pages | Planned |
+| 4 - Embeddings, four-tier retrieval, Ask screen, source chips | Done |
+| 4.1 - Trash and restore, escalation log viewer | Done |
+| 5 - Insights, entity pages, tag management | In progress |
+| 6 - App lock and reminders, with the installable build | Planned |
+
+App lock and reminders wait for the APK on purpose. A lock is theatre while the
+app runs inside Expo Go, and local notifications need a real package identity to
+schedule against.
 
 ---
 

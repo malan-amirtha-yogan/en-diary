@@ -134,6 +134,60 @@ export async function deleteEntry(id: number): Promise<void> {
   });
 }
 
+/**
+ * The trash. Every other list filters `status != 'deleted'`, so this is the
+ * only way back to a deleted entry by browsing rather than by id.
+ * `updated_at` is when it was deleted, so newest-deleted comes first.
+ */
+export async function listDeletedEntries(): Promise<Entry[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EntryRow>(
+    `SELECT ${SELECT_COLUMNS} FROM entries
+     WHERE status = 'deleted'
+     ORDER BY updated_at DESC`,
+  );
+  return rows.map(toEntry);
+}
+
+/**
+ * Undo of `deleteEntry`. Only what the user wrote comes back: the events,
+ * tags and embedding were removed rather than soft deleted, so leaving
+ * `processing_status` at `ready` would claim a structure that no longer
+ * exists. It goes back to `idle` and a Summarize rebuilds it. The title and
+ * summary live on this row, survived the delete, and are kept.
+ */
+export async function restoreEntry(id: number): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `UPDATE entries
+     SET status = 'saved',
+         processing_status = 'idle',
+         processing_attempts = 0,
+         processing_error = NULL,
+         updated_at = ?
+     WHERE id = ? AND status = 'deleted'`,
+    new Date().toISOString(),
+    id,
+  );
+}
+
+/**
+ * Permanent, and the only place in the app that removes an entry's text.
+ * Guarded on `status = 'deleted'` so a live entry can never be dropped by a
+ * stale id. `ON DELETE CASCADE` and the FTS triggers clear the rest.
+ */
+export async function purgeEntry(id: number): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(`DELETE FROM entries WHERE id = ? AND status = 'deleted'`, id);
+}
+
+/** Empties the trash. Returns how many entries were destroyed. */
+export async function purgeDeletedEntries(): Promise<number> {
+  const db = await getDatabase();
+  const result = await db.runAsync(`DELETE FROM entries WHERE status = 'deleted'`);
+  return result.changes;
+}
+
 /** Inclusive on both ends. Drives the calendar grid and its agenda list. */
 export async function listEntriesInRange(
   startDate: LocalDate,
