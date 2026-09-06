@@ -201,11 +201,18 @@ open, model-proposed, and carry no colour.
 
 `services/processing/queue.ts` is serial: one entry at a time, oldest first.
 There are no background tasks, so `resume()` runs on app start and on every
-foreground, requeueing anything stranded in `summarizing` by a kill.
+foreground. It **closes out** anything stranded in `queued`, `summarizing` or
+`waiting_connection` by a kill, marking it `failed` — it does not re-send it.
+The model is called from Summarize and from nowhere else, so an app that was
+killed mid-flight never quietly spends another request on the user's behalf.
+Reaching the gateway again is always a deliberate tap.
 
-- Retries are capped at 3 attempts with 2s / 8s / 30s backoff. `ExtractionError`
-  carries a `retryable` flag - 429 and 5xx retry, 4xx does not, because a
-  rejected request stays rejected.
+- **One attempt, then done.** A failed entry is not retried automatically and
+  there is no backoff schedule. Waiting and retrying only ever produced a badge
+  that never moved, so the attempt ends and the reason goes to the processing
+  log for the user to read in Settings. `ExtractionError` still carries a
+  `retryable` flag — 429 and 5xx are recorded as a gateway problem, 4xx as a
+  rejection — but the flag labels the log line rather than scheduling anything.
 - Events and tags are written **before** the entry is marked `ready`, so
   `ready` never describes an entry whose structure is half written.
 - `applyExtraction` sets the title with `COALESCE(title, ?)`, so the first
@@ -281,9 +288,37 @@ Work one phase at a time. Do not start the next phase's work early.
   the neutral tile on each Home/Timeline row. Both need a dominant category
   per entry, which now exists as `events.category` but is not denormalised
   onto `entries`. Colour them when something needs it.
-- **Phase 4** — Embeddings, the four-tier retrieval router, Ask screen,
-  source chips.
-- **Phase 5** — Insights, app lock, reminders, entity pages.
+- **Phase 4 (done)** — Embeddings, the four-tier retrieval router, Ask screen,
+  source chips, the escalation log.
+- **Phase 4.1 (done)** — Trash and restore, and the escalation log viewer.
+  Both close a loop that was already half built: delete was soft but had no
+  way back, and escalations were written but never read.
+
+  **Restore returns the writing, not the structure.** `deleteEntry` removes
+  the entry's `events`, `embeddings`, `entry_tags` and `processing_log` rather
+  than soft-deleting them, so there is nothing to bring back. `restoreEntry`
+  therefore sets `processing_status = 'idle'` and clears the attempt count:
+  leaving it at `ready` would claim a summary whose events no longer exist.
+  The title and summary live on the `entries` row, survived the delete, and
+  are kept. A Summarize rebuilds the rest.
+
+  **Purging is the only destructive path in the app.** `purgeEntry` and
+  `purgeDeletedEntries` are the sole callers of `DELETE FROM entries`. Both
+  are guarded on `status = 'deleted'` so a live entry cannot be dropped by a
+  stale id, and both rely on `ON DELETE CASCADE` and the FTS triggers to take
+  the children and the search index with them.
+
+  **The escalation viewer groups on `LOWER(TRIM(question))`** and joins back
+  to the newest row in each group, so the list shows a phrasing the user
+  really typed rather than the normalised key. Ordered by frequency, because
+  a question asked once is noise and the same question asked eleven times is
+  the next parser rule to write.
+- **Phase 5** — Insights, entity pages, tag management.
+- **Phase 6, with the installable build** — app lock and reminders. Both are
+  deliberately held back: an app lock is theatre while the app runs inside
+  Expo Go, whose data any other Expo project on the device can reach, and
+  local notifications need a real package identity to schedule against. They
+  land with the APK or not at all.
 
 ---
 

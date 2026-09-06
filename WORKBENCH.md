@@ -110,6 +110,11 @@ is wrong if it fails. The URL is stored in the SQLite `settings` table; the
 secret is stored in the device keystore through expo-secure-store, never in the
 database and never in the source.
 
+**The connection test does not check the secret.** `/health` is unauthenticated,
+and the test sends no `Authorization` header, so a wrong secret still passes it
+and shows up later as a `401` on the first Summarize. See
+[Known open items](#known-open-items).
+
 ## 7. Verify the install
 
 1. Write an entry and leave the screen - it autosaves.
@@ -118,6 +123,10 @@ database and never in the source.
    are filled in.
 4. Kill the app and reopen it. Everything is still there.
 5. Settings, Export - the share sheet offers `en-diary-<date>.json`.
+6. Delete an entry, then Settings, Trash - it is listed. Restore it and it is
+   back on Home, with the badge reset to unprocessed.
+7. Ask a question the app cannot answer offline, then Settings, Hard questions
+   - it is on the list.
 
 If step 3 never completes, work through [Troubleshooting](#troubleshooting).
 
@@ -163,6 +172,69 @@ inside the app, deliberately.
 
 ---
 
+## What is in Settings
+
+Settings is the app's back room. Everything that is not writing or reading
+entries lives there, in this order.
+
+| Section | What it does |
+| --- | --- |
+| Profile | Name, photo, current streak. |
+| Appearance | System / Light / Dark. |
+| Summarizing | Gateway URL, shared secret, connection test. |
+| | **Prepare search** - embeds entries written before embedding existed. Entries with no vector are invisible to semantic search until this runs. |
+| Queue | What is waiting, summarizing or failed, and **Clear queue** to send it all back to unprocessed. Nothing written is deleted. |
+| Log | Why each failed attempt failed, newest first, and **Clear log**. |
+| Answering | **Hard questions** - the escalation log, grouped by frequency. |
+| Data | **Export** to JSON via the share sheet, and **Trash**. |
+
+### Trash
+
+Deleting an entry sets `entries.status = 'deleted'`; the row survives, so the
+action stays undoable. Settings, Trash lists them newest-deleted first, with
+**Restore** and **Delete forever** on each, and **Empty trash** at the bottom.
+
+Restore brings back **what you wrote, not what the model worked out**. The
+delete removed the entry's events, tags, embedding and processing log outright,
+so there is nothing to bring back; the entry returns with its title and summary
+intact and its badge reset to unprocessed. Tap Summarize to rebuild the rest.
+
+Delete forever is the only path in the app that destroys writing. It is guarded
+on `status = 'deleted'`, so a live entry can never be dropped by a stale id.
+
+### Hard questions
+
+Every time a retrieval tier declines a question, the raw question is written to
+the `escalations` table. Settings, Hard questions reads it back **grouped by
+frequency**, most repeated first, showing how many times each was asked, which
+tier eventually answered it, and why the tier below gave up.
+
+That list is the roadmap for tier 1. A question asked once is noise; the same
+question asked eleven times is the next parser rule to write in
+`src/services/search/parser.ts`. Grouping is case-insensitive and
+whitespace-trimmed, but the phrasing shown is one the user really typed - the
+wording matters more than the count.
+
+---
+
+## Known open items
+
+Found by review, not yet fixed. Listed so they are not rediscovered as bugs.
+
+| Item | Detail |
+| --- | --- |
+| Backend venv is empty | `backend/.venv` exists but holds no packages. The gateway cannot start until step 3 is run. |
+| venv is on Python 3.14 | `pydantic==2.10.4` has no cp314 wheels, so pip tries to build `pydantic-core` from source and needs Rust. Recreate the venv on 3.12 or 3.13, or unpin pydantic. |
+| `google-genai` is pinned to `0.5.0` | Latest is 2.x. Two majors back, against a `gemini-3.6-flash` model name. `client.models.embed_content` and `result.text` both changed shape since 0.x, so bump and re-verify `backend/app/gemini.py` end to end. https://github.com/googleapis/python-genai |
+| Connection test cannot detect a wrong secret | `/health` carries no `Depends(require_secret)` and `testGateway()` sends no `Authorization` header. |
+| Rate limit collapses to one bucket on Render | `rate_limit.py` reads `request.client.host`; without `--proxy-headers` on the start command every client resolves to the proxy IP. |
+| Gemini calls block the event loop | `app/gemini.py` is synchronous and is awaited from `async def` endpoints, so one in-flight call stalls the whole worker. |
+| No JSON import | Export is one-way. With no sync and no accounts, a lost phone is a total loss. |
+| No reprocess button | `is_user_verified` protects hand-edited events from being overwritten on reprocess, but nothing in the UI triggers one. |
+| Entries stuck `queued` after a kill | `resume()` closes them out as `failed` rather than draining them. Deliberate - the model is only ever called from Summarize - but it means a queued entry needs a second tap. |
+
+---
+
 ## Deploying the gateway
 
 The gateway is stateless and stores nothing, so deployment is a plain web
@@ -186,7 +258,8 @@ Do not add a database to the gateway. The phone is the source of truth.
 | Symptom | Cause and fix |
 | --- | --- |
 | `[gateway] not started` at boot | `backend/.venv` is missing. Redo step 3. |
-| Entry stuck on `summarizing` | The queue requeues stranded entries on the next app start or foreground. Reopen the app. |
+| Entry stuck on `summarizing` | Reopen the app. Anything the app was killed in the middle of is closed out as `failed` on the next start or foreground - it is never re-sent on its own. Tap Summarize again to retry. |
+| Entry says `Couldn't process` | One attempt, then done - there is no automatic retry. The reason is in Settings, Log. Fix it, then Summarize again. |
 | "Add your gateway URL and secret in Settings" | One of the two is empty. Step 6. |
 | Gateway answered `401` | The secret in Settings does not match `API_SECRET` in `backend/.env`. |
 | Gateway answered `404` | Wrong URL, usually `localhost` instead of the LAN IP, or a missing port. |
