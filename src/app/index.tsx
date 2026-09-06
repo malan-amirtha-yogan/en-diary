@@ -9,12 +9,14 @@ import { PromptBanner } from '@/components/diary/prompt-banner';
 import { ShortcutCard } from '@/components/diary/shortcut-card';
 import { ThemedText } from '@/components/themed-text';
 import { AvatarButton } from '@/components/ui/avatar-button';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Spacing, Typography } from '@/constants/theme';
 import { listEntries, listEntryDates } from '@/db/repositories/entries';
 import { SETTING_USER_NAME, getSetting } from '@/db/repositories/settings';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { formatLongDate, toLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import { currentStreak } from '@/lib/streak';
 import { getAvatarUri } from '@/services/avatar';
 import type { Entry } from '@/types/entry';
@@ -33,6 +35,7 @@ export default function HomeScreen() {
   const [name, setName] = useState<string | null>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -42,21 +45,30 @@ export default function HomeScreen() {
       void tick;
 
       (async () => {
-        const [entries, dates, storedName, storedAvatar] = await Promise.all([
-          listEntries(RECENT_LIMIT),
-          listEntryDates(),
-          getSetting(SETTING_USER_NAME),
-          getAvatarUri(),
-        ]);
-        if (!active) return;
-        setRecent(entries);
-        setStreak(currentStreak(dates, today));
-        // The badge counts days written this month, which is a number the
-        // calendar itself would show - never a bare dot the user has to guess.
-        setDaysThisMonth(dates.filter((date) => date.startsWith(today.slice(0, 7))).length);
-        setName(storedName);
-        setAvatarUri(storedAvatar);
-        setLoaded(true);
+        try {
+          const [entries, dates, storedName, storedAvatar] = await Promise.all([
+            listEntries(RECENT_LIMIT),
+            listEntryDates(),
+            getSetting(SETTING_USER_NAME),
+            getAvatarUri(),
+          ]);
+          if (!active) return;
+          setRecent(entries);
+          setStreak(currentStreak(dates, today));
+          // The badge counts days written this month, which is a number the
+          // calendar itself would show - never a bare dot the user has to guess.
+          setDaysThisMonth(dates.filter((date) => date.startsWith(today.slice(0, 7))).length);
+          setName(storedName);
+          setAvatarUri(storedAvatar);
+          setLoadError(null);
+          setLoaded(true);
+        } catch (error) {
+          // Without this the rejection goes unhandled and Home quietly shows
+          // "Start your first day" to someone who has written a hundred.
+          if (!active) return;
+          setLoadError(reportLoadFailure('home', error));
+          setLoaded(true);
+        }
       })();
 
       return () => {
@@ -117,6 +129,8 @@ export default function HomeScreen() {
           />
         </View>
 
+        <LoadFailure message={loadError} />
+
         {recent.length > 0 ? (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
@@ -134,7 +148,7 @@ export default function HomeScreen() {
               />
             ))}
           </View>
-        ) : loaded ? (
+        ) : loaded && !loadError ? (
           <View style={styles.empty}>
             <MaterialCommunityIcons name="text-box-outline" size={30} color={theme.textMuted} />
             <ThemedText style={styles.emptyTitle}>Start your first day</ThemedText>

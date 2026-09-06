@@ -6,11 +6,13 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { DayRow } from '@/components/diary/day-row';
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Spacing, Typography } from '@/constants/theme';
 import { listEntries } from '@/db/repositories/entries';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { formatMonthYear, fromLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
 type MonthGroup = { key: string; label: string; entries: Entry[] };
@@ -35,6 +37,7 @@ export default function TimelineScreen() {
   const tick = useProcessingTick();
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -44,10 +47,18 @@ export default function TimelineScreen() {
       void tick;
 
       (async () => {
-        const found = await listEntries();
-        if (!active) return;
-        setEntries(found);
-        setLoaded(true);
+        try {
+          const found = await listEntries();
+          if (!active) return;
+          setEntries(found);
+          setLoadError(null);
+          setLoaded(true);
+        } catch (error) {
+          // An unreadable timeline must not render as an empty one.
+          if (!active) return;
+          setLoadError(reportLoadFailure('timeline', error));
+          setLoaded(true);
+        }
       })();
 
       return () => {
@@ -64,7 +75,13 @@ export default function TimelineScreen() {
         <ThemedText style={styles.title}>Timeline</ThemedText>
       </View>
 
-      {loaded && entries.length === 0 ? (
+      {loadError ? (
+        <View style={styles.failure}>
+          <LoadFailure message={loadError} />
+        </View>
+      ) : null}
+
+      {loaded && !loadError && entries.length === 0 ? (
         <View style={styles.empty}>
           <EmptyState
             icon="timeline-text-outline"
@@ -108,4 +125,5 @@ const styles = StyleSheet.create({
   group: { gap: Spacing.one },
   groupLabel: { ...Typography.caption, textTransform: 'uppercase', letterSpacing: 0.8, paddingHorizontal: Spacing.two },
   empty: { flex: 1, justifyContent: 'center' },
+  failure: { paddingHorizontal: Spacing.four, paddingBottom: Spacing.two },
 });

@@ -28,6 +28,7 @@ import {
   type SuggestionKind,
 } from '@/services/search/suggestions';
 import type { EntityCandidate } from '@/services/search/parser';
+import { reportLoadFailure } from '@/lib/load';
 import type { AnswerSource } from '@/types/answer';
 
 /** Which tier answered is worth saying: they are not equally certain. */
@@ -73,7 +74,7 @@ export default function AskScreen() {
         const [entities, tags] = await Promise.all([listRecentEntities(), listTagNames()]);
         if (!active) return;
         setVocabulary({ entities, tags });
-      })();
+      })().catch((error: unknown) => reportLoadFailure('ask', error));
       return () => {
         active = false;
       };

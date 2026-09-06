@@ -14,6 +14,7 @@ import {
   type EscalationGroup,
 } from '@/db/repositories/escalations';
 import { useTheme } from '@/hooks/use-theme';
+import { reportLoadFailure } from '@/lib/load';
 
 /**
  * Tier 1 answers offline and cannot fabricate, so every question it declines
@@ -56,7 +57,7 @@ export default function EscalationsScreen() {
       setGroups(found);
       setTotal(count);
       setLoaded(true);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('escalations', error));
     return () => {
       active = false;
     };

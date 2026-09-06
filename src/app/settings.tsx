@@ -22,6 +22,7 @@ import {
 import { SETTING_USER_NAME, getSetting, setSetting } from '@/db/repositories/settings';
 import { getAvatarUri, pickAvatarFromLibrary, removeAvatar, takeAvatarPhoto } from '@/services/avatar';
 import { useProcessingTick } from '@/hooks/use-processing';
+import { reportLoadFailure } from '@/lib/load';
 import { useTheme, useThemeMode } from '@/hooks/use-theme';
 import {
   getApiSecret,
@@ -32,6 +33,7 @@ import {
 } from '@/services/ai/config';
 import { backfillEmbeddings } from '@/services/ai/embeddings';
 import { exportEntriesToJson } from '@/services/export/json';
+import { describeOutcome, importEntriesFromJson } from '@/services/import/json';
 import { clearQueue } from '@/services/processing/queue';
 import { formatShortDate } from '@/lib/date';
 import { setThemeMode, type ThemeMode } from '@/store/theme';
@@ -60,6 +62,7 @@ export default function SettingsScreen() {
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [streak, setStreak] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [gatewayUrl, setGatewayUrl] = useState('');
   const [secret, setSecret] = useState('');
   const [checking, setChecking] = useState(false);
@@ -89,7 +92,7 @@ export default function SettingsScreen() {
         if (!active) return;
         setTrashCount(deleted.length);
         setEscalationCount(escalations);
-      })();
+      })().catch((error: unknown) => reportLoadFailure('settings', error));
       return () => {
         active = false;
       };
@@ -104,7 +107,7 @@ export default function SettingsScreen() {
       if (!active) return;
       setQueue(pending);
       setLog(entries);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('settings', error));
 
     return () => {
       active = false;
@@ -128,7 +131,7 @@ export default function SettingsScreen() {
       setGatewayUrl(url ?? '');
       setSecret(storedSecret ?? '');
       setAvatarUri(storedAvatar);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('settings', error));
 
     return () => {
       active = false;
@@ -143,7 +146,7 @@ export default function SettingsScreen() {
           void (async () => {
             const uri = await pickAvatarFromLibrary();
             if (uri) setAvatarUri(uri);
-          })();
+          })().catch((error: unknown) => reportLoadFailure('settings', error));
         },
       },
       {
@@ -152,7 +155,7 @@ export default function SettingsScreen() {
           void (async () => {
             const uri = await takeAvatarPhoto();
             if (uri) setAvatarUri(uri);
-          })();
+          })().catch((error: unknown) => reportLoadFailure('settings', error));
         },
       },
     ];
@@ -164,7 +167,7 @@ export default function SettingsScreen() {
           void (async () => {
             await removeAvatar();
             setAvatarUri(null);
-          })();
+          })().catch((error: unknown) => reportLoadFailure('settings', error));
         },
       });
     }
@@ -190,7 +193,7 @@ export default function SettingsScreen() {
                   ? 'The queue was already empty.'
                   : `Cleared ${cleared} ${cleared === 1 ? 'entry' : 'entries'} from the queue.`,
               );
-            })();
+            })().catch((error: unknown) => reportLoadFailure('settings', error));
           },
         },
       ],
@@ -213,6 +216,28 @@ export default function SettingsScreen() {
       setIndexNote('Could not reach the gateway. Nothing was changed.');
     } finally {
       setIndexing(false);
+    }
+  };
+
+  const onImport = async () => {
+    setImporting(true);
+    try {
+      const result = await importEntriesFromJson();
+      if (!result.picked) {
+        // Cancelling is not a failure and should not look like one.
+        if (result.reason !== 'No file chosen.') Alert.alert('Nothing imported', result.reason);
+        return;
+      }
+      Alert.alert('Import finished', describeOutcome(result.outcome));
+      // The new rows are already in SQLite; this is what puts them on screen.
+      setTrashCount((await listDeletedEntries()).length);
+    } catch (error) {
+      Alert.alert(
+        'Import failed',
+        error instanceof Error ? error.message : 'The file could not be read.',
+      );
+    } finally {
+      setImporting(false);
     }
   };
 
@@ -363,7 +388,7 @@ export default function SettingsScreen() {
                   : result.reason,
               );
               setChecking(false);
-            })();
+            })().catch((error: unknown) => reportLoadFailure('settings', error));
           }}
         />
         {checkResult ? (
@@ -455,7 +480,7 @@ export default function SettingsScreen() {
               void (async () => {
                 await clearProcessingLog();
                 setLog([]);
-              })();
+              })().catch((error: unknown) => reportLoadFailure('settings', error));
             }}
           />
         ) : null}
@@ -491,6 +516,18 @@ export default function SettingsScreen() {
           chevron
           onPress={() => void onExport()}
         />
+        <SettingsRow
+          icon="tray-arrow-up"
+          title="Import"
+          value={importing ? 'Reading' : 'JSON'}
+          disabled={importing}
+          chevron
+          onPress={() => void onImport()}
+        />
+        <ThemedText style={styles.note} themeColor="textMuted">
+          Import only adds. An entry already here is left exactly as it is, so
+          the same file can be imported twice without doubling anything.
+        </ThemedText>
 
         <SettingsRow
           icon="database-search-outline"
