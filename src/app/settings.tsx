@@ -5,6 +5,7 @@ import { Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
+import { SettingsRow } from '@/components/ui/settings-row';
 import { PROCESSING_LABEL } from '@/constants/categories';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import {
@@ -41,6 +42,13 @@ const MODE_LABEL: Record<ThemeMode, string> = {
   system: 'System',
   light: 'Light',
   dark: 'Dark',
+};
+
+/** The icon repeats what the label says. Neither carries the choice alone. */
+const MODE_ICON: Record<ThemeMode, React.ComponentProps<typeof MaterialCommunityIcons>['name']> = {
+  system: 'theme-light-dark',
+  light: 'white-balance-sunny',
+  dark: 'moon-waning-crescent',
 };
 
 export default function SettingsScreen() {
@@ -263,24 +271,35 @@ export default function SettingsScreen() {
         <ThemedText style={styles.sectionLabel} themeColor="textMuted">
           Appearance
         </ThemedText>
-        <View style={[styles.modes, { backgroundColor: theme.backgroundElement }]}>
-          {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => (
-            <Pressable
-              key={mode}
-              onPress={() => void setThemeMode(mode)}
-              accessibilityRole="radio"
-              accessibilityState={{ selected: themeMode === mode }}
-              style={[
-                styles.mode,
-                themeMode === mode ? { backgroundColor: theme.backgroundSelected } : null,
-              ]}>
-              <ThemedText
-                type="smallBold"
-                themeColor={themeMode === mode ? 'text' : 'textMuted'}>
-                {MODE_LABEL[mode]}
-              </ThemedText>
-            </Pressable>
-          ))}
+        <View style={styles.modes} accessibilityRole="radiogroup">
+          {(['system', 'light', 'dark'] as ThemeMode[]).map((mode) => {
+            const active = themeMode === mode;
+            return (
+              <Pressable
+                key={mode}
+                onPress={() => void setThemeMode(mode)}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={MODE_LABEL[mode]}
+                style={({ pressed }) => [
+                  styles.mode,
+                  {
+                    borderColor: active ? theme.accent : theme.border,
+                    backgroundColor:
+                      active || pressed ? theme.backgroundSelected : theme.backgroundElement,
+                  },
+                ]}>
+                <MaterialCommunityIcons
+                  name={MODE_ICON[mode]}
+                  size={22}
+                  color={active ? theme.accent : theme.textSecondary}
+                />
+                <ThemedText type="smallBold" themeColor={active ? 'text' : 'textMuted'}>
+                  {MODE_LABEL[mode]}
+                </ThemedText>
+              </Pressable>
+            );
+          })}
         </View>
 
         <ThemedText style={styles.sectionLabel} themeColor="textMuted">
@@ -293,10 +312,12 @@ export default function SettingsScreen() {
           <TextInput
             style={[styles.fieldInput, { color: theme.text }]}
             value={gatewayUrl}
-            onChangeText={(value) => {
-              setGatewayUrl(value);
-              void setBackendUrl(value);
-            }}
+            onChangeText={setGatewayUrl}
+            // Saved when the field is left, not on every keystroke: storing
+            // "http://192.168.3" the moment it is typed means navigating away
+            // mid-edit leaves a saved address that cannot work.
+            onEndEditing={() => void setBackendUrl(gatewayUrl)}
+            onBlur={() => void setBackendUrl(gatewayUrl)}
             placeholder="https://your-gateway.onrender.com"
             placeholderTextColor={theme.textMuted}
             autoCapitalize="none"
@@ -311,10 +332,9 @@ export default function SettingsScreen() {
           <TextInput
             style={[styles.fieldInput, { color: theme.text }]}
             value={secret}
-            onChangeText={(value) => {
-              setSecret(value);
-              void setApiSecret(value);
-            }}
+            onChangeText={setSecret}
+            onEndEditing={() => void setApiSecret(secret)}
+            onBlur={() => void setApiSecret(secret)}
             placeholder="Bearer token from the gateway"
             placeholderTextColor={theme.textMuted}
             autoCapitalize="none"
@@ -322,44 +342,43 @@ export default function SettingsScreen() {
             secureTextEntry
           />
         </View>
-        <Pressable
-          onPress={async () => {
-            setChecking(true);
-            setCheckResult(null);
-            const result = await testGateway();
-            setCheckResult(
-              result.ok ? `${result.url} answered. Model: ${result.model}` : result.reason,
-            );
-            setChecking(false);
-          }}
+        <SettingsRow
+          icon="lan-connect"
+          title="Test connection"
+          value={checking ? 'Checking' : null}
           disabled={checking}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold">Test connection</ThemedText>
-          <ThemedText type="small" themeColor="textMuted">
-            {checking ? 'Checking' : ''}
-          </ThemedText>
-        </Pressable>
+          onPress={() => {
+            void (async () => {
+              setChecking(true);
+              setCheckResult(null);
+              // Both fields save on blur, and tapping this does not always
+              // blur them, so what is on screen is what gets tested.
+              await Promise.all([setBackendUrl(gatewayUrl), setApiSecret(secret)]);
+              const result = await testGateway();
+              setCheckResult(
+                result.ok
+                  ? result.secretChecked
+                    ? `${result.url} answered and the secret matches. Model: ${result.model}`
+                    : `${result.url} answered, but it is too old to check the secret. Model: ${result.model}`
+                  : result.reason,
+              );
+              setChecking(false);
+            })();
+          }}
+        />
         {checkResult ? (
           <ThemedText style={styles.note} themeColor="textMuted">
             {checkResult}
           </ThemedText>
         ) : null}
 
-        <Pressable
-          onPress={onPrepareSearch}
+        <SettingsRow
+          icon="database-search-outline"
+          title="Prepare search"
+          value={indexing ? 'Working' : 'Older entries'}
           disabled={indexing}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold">Prepare search</ThemedText>
-          <ThemedText type="small" themeColor="textMuted">
-            {indexing ? 'Working' : 'Older entries'}
-          </ThemedText>
-        </Pressable>
+          onPress={() => void onPrepareSearch()}
+        />
         {indexNote ? (
           <ThemedText style={styles.note} themeColor="textMuted">
             {indexNote}
@@ -393,19 +412,13 @@ export default function SettingsScreen() {
             </View>
           ))
         )}
-        <Pressable
+        <SettingsRow
+          icon="trash-can-outline"
+          title="Clear queue"
+          hint="Stops entries waiting to summarize"
+          tone="danger"
           onPress={onClearQueue}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold" style={{ color: theme.danger }}>
-            Clear queue
-          </ThemedText>
-          <ThemedText type="small" themeColor="textMuted">
-            Stops entries waiting to summarize
-          </ThemedText>
-        </Pressable>
+        />
         {queueNote ? (
           <ThemedText style={styles.note} themeColor="textMuted">
             {queueNote}
@@ -434,41 +447,29 @@ export default function SettingsScreen() {
           ))
         )}
         {log.length > 0 ? (
-          <Pressable
+          <SettingsRow
+            icon="notebook-remove-outline"
+            title="Clear log"
+            value={`${log.length} ${log.length === 1 ? 'line' : 'lines'}`}
             onPress={() => {
               void (async () => {
                 await clearProcessingLog();
                 setLog([]);
               })();
             }}
-            style={({ pressed }) => [
-              styles.row,
-              { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-            ]}>
-            <ThemedText type="smallBold">Clear log</ThemedText>
-            <ThemedText type="small" themeColor="textMuted">
-              {log.length} {log.length === 1 ? 'line' : 'lines'}
-            </ThemedText>
-          </Pressable>
+          />
         ) : null}
 
         <ThemedText style={styles.sectionLabel} themeColor="textMuted">
           Answering
         </ThemedText>
-        <Pressable
+        <SettingsRow
+          icon="comment-question-outline"
+          title="Hard questions"
+          value={escalationCount === 0 ? 'None yet' : `${escalationCount} logged`}
+          chevron
           onPress={() => router.push('/escalations')}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold">Hard questions</ThemedText>
-          <View style={styles.rowRight}>
-            <ThemedText type="small" themeColor="textMuted">
-              {escalationCount === 0 ? 'None yet' : `${escalationCount} logged`}
-            </ThemedText>
-            <MaterialCommunityIcons name="chevron-right" size={18} color={theme.textMuted} />
-          </View>
-        </Pressable>
+        />
         <ThemedText style={styles.note} themeColor="textMuted">
           Questions the app could not answer offline, most repeated first. It is
           the list of things worth teaching it next.
@@ -482,38 +483,24 @@ export default function SettingsScreen() {
         <ThemedText style={styles.sectionLabel} themeColor="textMuted">
           Data
         </ThemedText>
-        <Pressable
-          onPress={onExport}
+        <SettingsRow
+          icon="tray-arrow-down"
+          title="Export"
+          value={exporting ? 'Preparing' : 'JSON'}
           disabled={exporting}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold">Export</ThemedText>
-          <View style={styles.rowRight}>
-            <ThemedText type="small" themeColor="textMuted">
-              {exporting ? 'Preparing' : 'JSON'}
-            </ThemedText>
-            <MaterialCommunityIcons name="chevron-right" size={18} color={theme.textMuted} />
-          </View>
-        </Pressable>
+          chevron
+          onPress={() => void onExport()}
+        />
 
-        <Pressable
+        <SettingsRow
+          icon="delete-outline"
+          title="Trash"
+          value={
+            trashCount === 0 ? 'Empty' : `${trashCount} ${trashCount === 1 ? 'entry' : 'entries'}`
+          }
+          chevron
           onPress={() => router.push('/trash')}
-          style={({ pressed }) => [
-            styles.row,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
-          ]}>
-          <ThemedText type="smallBold">Trash</ThemedText>
-          <View style={styles.rowRight}>
-            <ThemedText type="small" themeColor="textMuted">
-              {trashCount === 0
-                ? 'Empty'
-                : `${trashCount} ${trashCount === 1 ? 'entry' : 'entries'}`}
-            </ThemedText>
-            <MaterialCommunityIcons name="chevron-right" size={18} color={theme.textMuted} />
-          </View>
-        </Pressable>
+        />
         <ThemedText style={styles.note} themeColor="textMuted">
           Deleting an entry moves it to the trash. Nothing leaves the phone until
           you remove it there.
@@ -529,12 +516,14 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
-  modes: { flexDirection: 'row', borderRadius: Radius.small, padding: Spacing.one },
+  modes: { flexDirection: 'row', gap: Spacing.two },
   mode: {
     flex: 1,
     alignItems: 'center',
-    paddingVertical: Spacing.two,
-    borderRadius: Radius.small,
+    gap: Spacing.two,
+    paddingVertical: Spacing.three,
+    borderRadius: Radius.medium,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   container: { flex: 1 },
   header: { paddingHorizontal: Spacing.four, paddingVertical: Spacing.three },
@@ -559,15 +548,6 @@ const styles = StyleSheet.create({
   nameInput: { ...Typography.title, paddingVertical: 0 },
   streak: Typography.caption,
   sectionLabel: { ...Typography.caption, textTransform: 'uppercase', letterSpacing: 0.8, paddingHorizontal: Spacing.two },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Radius.small,
-  },
-  rowRight: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   field: { borderRadius: Radius.small, paddingHorizontal: Spacing.three, paddingVertical: Spacing.two, gap: 2 },
   fieldLabel: Typography.caption,
   fieldInput: { ...Typography.body, paddingVertical: Spacing.one },
