@@ -1,12 +1,18 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useEffect, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
 import { Alert, Image, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { PROCESSING_LABEL } from '@/constants/categories';
 import { Radius, Spacing, Typography } from '@/constants/theme';
-import { listEntryDates, listProcessingEntries } from '@/db/repositories/entries';
+import {
+  listDeletedEntries,
+  listEntryDates,
+  listProcessingEntries,
+} from '@/db/repositories/entries';
+import { countEscalations } from '@/db/repositories/escalations';
 import {
   clearProcessingLog,
   listProcessingLog,
@@ -40,6 +46,7 @@ const MODE_LABEL: Record<ThemeMode, string> = {
 export default function SettingsScreen() {
   const theme = useTheme();
   const themeMode = useThemeMode();
+  const router = useRouter();
 
   const [name, setName] = useState('');
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
@@ -54,10 +61,32 @@ export default function SettingsScreen() {
   const [indexing, setIndexing] = useState(false);
   const [indexNote, setIndexNote] = useState<string | null>(null);
   const [log, setLog] = useState<ProcessingLogRecord[]>([]);
+  const [trashCount, setTrashCount] = useState(0);
+  const [escalationCount, setEscalationCount] = useState(0);
 
   // The queue writes to SQLite, not to this screen, so the tick is what tells
   // the list something moved while it is open.
   const tick = useProcessingTick();
+
+  // Both counts change on the screen the row opens, so they are read on focus
+  // rather than on mount - coming back from Trash must not show the old number.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      (async () => {
+        const [deleted, escalations] = await Promise.all([
+          listDeletedEntries(),
+          countEscalations(),
+        ]);
+        if (!active) return;
+        setTrashCount(deleted.length);
+        setEscalationCount(escalations);
+      })();
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   useEffect(() => {
     let active = true;
@@ -423,6 +452,28 @@ export default function SettingsScreen() {
           </Pressable>
         ) : null}
 
+        <ThemedText style={styles.sectionLabel} themeColor="textMuted">
+          Answering
+        </ThemedText>
+        <Pressable
+          onPress={() => router.push('/escalations')}
+          style={({ pressed }) => [
+            styles.row,
+            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
+          ]}>
+          <ThemedText type="smallBold">Hard questions</ThemedText>
+          <View style={styles.rowRight}>
+            <ThemedText type="small" themeColor="textMuted">
+              {escalationCount === 0 ? 'None yet' : `${escalationCount} logged`}
+            </ThemedText>
+            <MaterialCommunityIcons name="chevron-right" size={18} color={theme.textMuted} />
+          </View>
+        </Pressable>
+        <ThemedText style={styles.note} themeColor="textMuted">
+          Questions the app could not answer offline, most repeated first. It is
+          the list of things worth teaching it next.
+        </ThemedText>
+
         <ThemedText style={styles.note} themeColor="textMuted">
           The secret is kept in the device keystore, never in the diary database.
           Your Gemini key stays on the gateway and never reaches this app.
@@ -447,8 +498,30 @@ export default function SettingsScreen() {
           </View>
         </Pressable>
 
+        <Pressable
+          onPress={() => router.push('/trash')}
+          style={({ pressed }) => [
+            styles.row,
+            { backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement },
+          ]}>
+          <ThemedText type="smallBold">Trash</ThemedText>
+          <View style={styles.rowRight}>
+            <ThemedText type="small" themeColor="textMuted">
+              {trashCount === 0
+                ? 'Empty'
+                : `${trashCount} ${trashCount === 1 ? 'entry' : 'entries'}`}
+            </ThemedText>
+            <MaterialCommunityIcons name="chevron-right" size={18} color={theme.textMuted} />
+          </View>
+        </Pressable>
         <ThemedText style={styles.note} themeColor="textMuted">
-          App lock, theme, reminders and tag management arrive in later phases.
+          Deleting an entry moves it to the trash. Nothing leaves the phone until
+          you remove it there.
+        </ThemedText>
+
+        <ThemedText style={styles.note} themeColor="textMuted">
+          App lock and reminders arrive with the installable build. Tag
+          management is still to come.
         </ThemedText>
       </ScrollView>
     </SafeAreaView>
