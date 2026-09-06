@@ -14,6 +14,7 @@ import { getEntryById, setEntryTitle } from '@/db/repositories/entries';
 import { listEventsForEntry, updateEvent, type EventPatch, type EventRecord } from '@/db/repositories/events';
 import { listTagsForEntry, setEntryTags } from '@/db/repositories/tags';
 import { useTheme } from '@/hooks/use-theme';
+import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
 export default function ReviewScreen() {
@@ -49,7 +50,7 @@ export default function ReviewScreen() {
         setEvents(foundEvents);
         setTags(foundTags);
         setTitle((current) => current || (found?.title ?? ''));
-      })();
+      })().catch((error: unknown) => reportLoadFailure('review', error));
 
       return () => {
         active = false;

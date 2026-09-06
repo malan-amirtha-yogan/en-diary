@@ -25,6 +25,7 @@ import {
 } from '@/db/repositories/insights';
 import { useTheme } from '@/hooks/use-theme';
 import { formatAmount, toLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 
 type Period = 'month' | 'previous' | 'year';
 
@@ -76,7 +77,7 @@ export default function InsightsScreen() {
       setEntities(people);
       setTags(tagged);
       setFlow(money);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('insights', error));
 
     return () => {
       active = false;

@@ -15,6 +15,7 @@ import {
 } from '@/db/repositories/entries';
 import { useTheme } from '@/hooks/use-theme';
 import { entryHeadline, formatShortDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
 /**
@@ -37,7 +38,7 @@ export default function TrashScreen() {
       if (!active) return;
       setEntries(found);
       setLoaded(true);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('trash', error));
     return () => {
       active = false;
     };

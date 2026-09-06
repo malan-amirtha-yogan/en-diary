@@ -21,6 +21,7 @@ import { MonthGrid } from '@/components/calendar/month-grid';
 import { PeriodSwitcher, type Period } from '@/components/calendar/period-switcher';
 import { DayRow } from '@/components/diary/day-row';
 import { ThemedText } from '@/components/themed-text';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { CATEGORIES } from '@/constants/categories';
 import { Spacing, Typography } from '@/constants/theme';
 import { listEntriesInRange } from '@/db/repositories/entries';
@@ -28,6 +29,7 @@ import { listDayCategories, type DayCategory } from '@/db/repositories/insights'
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { toLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
 const WEEK_STARTS_ON = 1;
@@ -61,6 +63,7 @@ export default function CalendarScreen() {
   const [anchor, setAnchor] = useState(new Date());
   const [entries, setEntries] = useState<Entry[]>([]);
   const [dayCategories, setDayCategories] = useState<DayCategory[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const range = useMemo(() => rangeFor(period, anchor), [period, anchor]);
 
@@ -72,15 +75,23 @@ export default function CalendarScreen() {
       void tick;
 
       (async () => {
-        const start = toLocalDate(range.start);
-        const end = toLocalDate(range.end);
-        const [found, days] = await Promise.all([
-          listEntriesInRange(start, end),
-          listDayCategories({ start, end }),
-        ]);
-        if (!active) return;
-        setEntries(found);
-        setDayCategories(days);
+        try {
+          const start = toLocalDate(range.start);
+          const end = toLocalDate(range.end);
+          const [found, days] = await Promise.all([
+            listEntriesInRange(start, end),
+            listDayCategories({ start, end }),
+          ]);
+          if (!active) return;
+          setEntries(found);
+          setDayCategories(days);
+          setLoadError(null);
+        } catch (error) {
+          // A month that could not be read must not draw as a month with
+          // nothing written in it.
+          if (!active) return;
+          setLoadError(reportLoadFailure('calendar', error));
+        }
       })();
 
       return () => {
@@ -152,8 +163,10 @@ export default function CalendarScreen() {
           </>
         )}
 
+        <LoadFailure message={loadError} />
+
         <View style={styles.agenda}>
-          {entries.length === 0 ? (
+          {loadError ? null : entries.length === 0 ? (
             <ThemedText type="small" themeColor="textMuted" style={styles.emptyAgenda}>
               {period === 'year'
                 ? 'Nothing written this year yet.'

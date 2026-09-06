@@ -16,6 +16,7 @@ import { listTagsForEntry } from '@/db/repositories/tags';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { countWords, entryHeadline, formatShortDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
 export default function DayDetailScreen() {
@@ -48,7 +49,7 @@ export default function DayDetailScreen() {
         setEvents(foundEvents);
         setTags(foundTags);
         setLoaded(true);
-      })();
+      })().catch((error: unknown) => reportLoadFailure('day', error));
 
       return () => {
         active = false;
