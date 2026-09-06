@@ -15,10 +15,12 @@
 
 export function loadFailureMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  // The one worth translating: it means the schema is behind the code, which
-  // is a migration that has not run, not data that has gone.
+  // Added to, never replaced. The first version of this swapped the whole
+  // message for the friendly sentence, which threw away the one detail worth
+  // having - which column, and which migration reported it - and left two
+  // rounds of guessing about a database nobody could see.
   if (/no such column|no such table/i.test(message)) {
-    return 'The app is looking for something the database does not have yet, which means a migration has not run. Your entries are still there.';
+    return `${message}\n\nThe schema is behind the code, which means a migration has not run. Nothing has been deleted.`;
   }
   return message;
 }
