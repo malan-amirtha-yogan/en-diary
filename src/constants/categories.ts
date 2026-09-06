@@ -157,6 +157,32 @@ export const PERIOD_LABEL: Record<Period, string> = {
   night: 'Night',
 };
 
+/**
+ * Which way money moved. Without this every number the writer mentioned was
+ * counted as spending, so "salary credited 30000" and "spent 30000" produced
+ * the same row and a month's total was wrong by twice the amount.
+ *
+ * Null is a real state, not a gap to fill: an amount whose direction the entry
+ * did not make clear. Defaulting it to 'spent' is exactly the bug.
+ */
+export const AMOUNT_DIRECTIONS = ['spent', 'received'] as const;
+export type AmountDirection = (typeof AMOUNT_DIRECTIONS)[number];
+
+export function isAmountDirection(value: string): value is AmountDirection {
+  return (AMOUNT_DIRECTIONS as readonly string[]).includes(value);
+}
+
+export function toAmountDirection(value: string | null | undefined): AmountDirection | null {
+  if (!value) return null;
+  const normalized = value.trim().toLowerCase();
+  return isAmountDirection(normalized) ? normalized : null;
+}
+
+export const DIRECTION_LABEL: Record<AmountDirection, string> = {
+  spent: 'Spent',
+  received: 'Received',
+};
+
 /** How precise an event's time is. Drives whether the UI shows a clock. */
 export const TIME_GRANULARITIES = ['exact', 'period', 'none'] as const;
 export type TimeGranularity = (typeof TIME_GRANULARITIES)[number];

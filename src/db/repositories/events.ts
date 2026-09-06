@@ -1,4 +1,10 @@
-import type { Category, EntityType, Period, TimeGranularity } from '@/constants/categories';
+import type {
+  AmountDirection,
+  Category,
+  EntityType,
+  Period,
+  TimeGranularity,
+} from '@/constants/categories';
 import { getDatabase } from '@/db/database';
 import { resolveEntity } from '@/db/repositories/entities';
 import type { LocalDate } from '@/lib/date';
@@ -12,6 +18,8 @@ export type EventRecord = {
   action: string;
   category: Category;
   amount: number | null;
+  /** Null when the entry did not make the direction clear. Never guessed. */
+  amountDirection: AmountDirection | null;
   currency: string | null;
   eventDate: LocalDate;
   timeValue: string | null;
@@ -29,6 +37,7 @@ type EventRow = {
   action: string;
   category: Category;
   amount: number | null;
+  amount_direction: AmountDirection | null;
   currency: string | null;
   event_date: string;
   time_value: string | null;
@@ -47,6 +56,7 @@ function toEvent(row: EventRow): EventRecord {
     action: row.action,
     category: row.category,
     amount: row.amount,
+    amountDirection: row.amount_direction,
     currency: row.currency,
     eventDate: row.event_date,
     timeValue: row.time_value,
@@ -61,7 +71,7 @@ export async function listEventsForEntry(entryId: number): Promise<EventRecord[]
   const db = await getDatabase();
   const rows = await db.getAllAsync<EventRow>(
     `SELECT e.id, e.entry_id, e.entity_id, en.name AS entity_name, e.action, e.category,
-            e.amount, e.currency, e.event_date, e.time_value, e.time_granularity,
+            e.amount, e.amount_direction, e.currency, e.event_date, e.time_value, e.time_granularity,
             e.period, e.source_text, e.is_user_verified
      FROM events e
      LEFT JOIN entities en ON en.id = e.entity_id
@@ -104,15 +114,16 @@ export async function replaceEventsForEntry(
 
     for (const { event, entityId } of resolved) {
       await db.runAsync(
-        `INSERT INTO events (entry_id, entity_id, action, category, amount, currency,
-                             event_date, time_value, time_granularity, period,
+        `INSERT INTO events (entry_id, entity_id, action, category, amount, amount_direction,
+                             currency, event_date, time_value, time_granularity, period,
                              source_text, confidence, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         entryId,
         entityId,
         event.action,
         event.category,
         event.amount,
+        event.amountDirection,
         event.currency,
         event.eventDate,
         event.timeValue,
@@ -130,6 +141,7 @@ export type EventPatch = {
   action?: string;
   category?: Category;
   amount?: number | null;
+  amountDirection?: AmountDirection | null;
   timeGranularity?: TimeGranularity;
   timeValue?: string | null;
   period?: Period | null;
@@ -154,6 +166,7 @@ export async function updateEvent(id: number, patch: EventPatch): Promise<void> 
   if (patch.action !== undefined) push('action', patch.action);
   if (patch.category !== undefined) push('category', patch.category);
   if (patch.amount !== undefined) push('amount', patch.amount);
+  if (patch.amountDirection !== undefined) push('amount_direction', patch.amountDirection);
   if (patch.timeGranularity !== undefined) push('time_granularity', patch.timeGranularity);
   if (patch.timeValue !== undefined) push('time_value', patch.timeValue);
   if (patch.period !== undefined) push('period', patch.period);

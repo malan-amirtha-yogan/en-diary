@@ -61,12 +61,21 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
     if granularity != "period":
         period = None
 
+    # Direction only means anything alongside an amount, and only the two
+    # words are accepted: anything else the model returns is money whose
+    # direction was not established, and guessing "spent" is how a credit ends
+    # up subtracted from the user's month.
+    direction = (_text(event.amount_direction) or "").lower()
+    if amount is None or direction not in ("spent", "received"):
+        direction = None
+
     return Event(
         action=event.action.strip(),
         category=event.category,
         entity_name=_text(event.entity_name),
         entity_type=event.entity_type if _text(event.entity_name) else None,
         amount=amount,
+        amount_direction=direction,  # type: ignore[arg-type]
         # En Diary is single currency. Any amount the writer wrote is rupees,
         # however they wrote it - "1200", "Rs. 840", "200 rupees", with or
         # without a symbol. This is a fixed property of the app, not a value

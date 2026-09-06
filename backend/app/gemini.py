@@ -43,6 +43,7 @@ _RESPONSE_SCHEMA = {
                     "entity_name",
                     "entity_type",
                     "amount",
+                    "amount_direction",
                     "currency",
                     "event_date",
                     "time_value",
@@ -83,6 +84,10 @@ _RESPONSE_SCHEMA = {
                         ],
                     },
                     "amount": {"type": "number"},
+                    "amount_direction": {
+                        "type": "string",
+                        "enum": ["spent", "received", "unspecified"],
+                    },
                     "currency": {"type": "string"},
                     "event_date": {"type": "string"},
                     "time_value": {"type": "string"},

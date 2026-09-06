@@ -14,6 +14,7 @@ type WireEvent = {
   entity_name: string | null;
   entity_type: ExtractionResult['events'][number]['entityType'];
   amount: number | null;
+  amount_direction: ExtractionResult['events'][number]['amountDirection'];
   currency: string | null;
   event_date: string;
   time_value: string | null;
@@ -47,6 +48,9 @@ function toResult(wire: WireResponse): ExtractionResult {
       entityName: event.entity_name,
       entityType: event.entity_type,
       amount: event.amount,
+      // The gateway normalises anything it could not establish to null, so a
+      // guard here is only against an older gateway that has no such field.
+      amountDirection: event.amount_direction ?? null,
       currency: event.currency,
       eventDate: event.event_date,
       timeValue: event.time_value,
