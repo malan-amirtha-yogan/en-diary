@@ -40,7 +40,21 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
 async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const applied = row?.user_version ?? 0;
-  if (applied >= MIGRATIONS.length) return;
+
+  // Loud on purpose. A schema that is behind the code fails later as a bare
+  // "no such column", pointing at the query rather than at the migration that
+  // never ran, and the version numbers are the only thing that tells the two
+  // apart. One line per launch is worth it.
+  console.log(`[db] schema at version ${applied}, code expects ${MIGRATIONS.length}`);
+
+  if (applied >= MIGRATIONS.length) {
+    // The stamp says migrated, so anything missing now is a database whose
+    // version ran ahead of its schema - a migration that stamped its version
+    // and then had its own changes rolled back. Trusting the number here is
+    // what turns that into an unexplained crash on the first query.
+    await verifySchema(db, applied);
+    return;
+  }
 
   // SQLite cannot alter a CHECK, so a migration that changes one has to
   // rebuild the table: create, copy, drop, rename. Foreign keys must be off
@@ -70,5 +84,34 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
     }
   } finally {
     await db.execAsync('PRAGMA foreign_keys = ON;');
+  }
+
+  const after = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  console.log(`[db] migrated ${applied} -> ${after?.user_version ?? 0}`);
+  await verifySchema(db, after?.user_version ?? 0);
+}
+
+/**
+ * Columns the code cannot run without, checked against what the file really
+ * has. `PRAGMA user_version` is a number a migration writes about itself, so
+ * it can say 6 while the schema is at 5; only the table tells the truth.
+ */
+const REQUIRED_COLUMNS: Record<string, readonly string[]> = {
+  events: ['amount', 'amount_direction', 'category', 'entry_id'],
+  entries: ['status', 'processing_status', 'suggested_titles'],
+};
+
+async function verifySchema(db: SQLite.SQLiteDatabase, version: number): Promise<void> {
+  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
+    const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+    const present = new Set(columns.map((column) => column.name));
+    const missing = required.filter((column) => !present.has(column));
+    if (missing.length > 0) {
+      throw new Error(
+        `Database says version ${version} but ${table} is missing ${missing.join(', ')}. ` +
+          `The schema and the version stamp disagree. Clear the app's data to rebuild it ` +
+          `(Expo Go: app info, storage, clear), which loses local entries - export first if they matter.`,
+      );
+    }
   }
 }

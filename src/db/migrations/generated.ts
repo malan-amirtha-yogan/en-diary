@@ -325,31 +325,51 @@ PRAGMA user_version = 5;
 --
 -- Adds events.amount_direction: whether money moved out or in.
 --
--- Why: \`amount\` carried no direction, so every number the writer mentioned was
+-- Why: amount carried no direction, so every number the writer mentioned was
 -- counted as spending. "Salary credited 30000" and "spent 30000" produced the
 -- same row, and Day detail, Insights and the tier-1 "how much did I spend"
 -- answer all reported money coming in as money going out. A total that is
 -- wrong by twice the amount is worse than no total.
 --
--- NULL means an amount whose direction is unknown, which is what an old row
--- would honestly be. It is not left NULL here though: every existing amount
--- was both extracted and displayed as spending, so 'spent' is what the user
--- has already been shown, and inventing uncertainty after the fact would
--- change totals they have seen. Reprocessing an entry re-reads the direction
--- from the text and corrects the rows that were actually credits.
---
 -- ADD COLUMN rather than a table rebuild: this adds a CHECK on a new column,
 -- which SQLite allows, instead of altering an existing one, which it does not.
+--
+-- NOTHING ELSE BELONGS IN THIS FILE. The runner hands a whole migration to
+-- one execAsync, and expo-sqlite prepares that batch before it runs it, so a
+-- statement naming a column the batch itself is about to add fails to prepare
+-- against the schema as it stands now. The backfill and the index reference
+-- amount_direction, so they wait for 007, by which point this has committed.
 
 ALTER TABLE events ADD COLUMN amount_direction TEXT
     CHECK (amount_direction IS NULL OR amount_direction IN ('spent', 'received'));
 
-UPDATE events SET amount_direction = 'spent' WHERE amount IS NOT NULL;
+PRAGMA user_version = 6;
+`,
+  // 007_amount_direction_backfill.sql
+  `-- En Diary — migration 007
+--
+-- Backfills events.amount_direction and indexes it. Separate from 006 because
+-- both statements name the column 006 adds, and a migration is prepared as one
+-- batch against the schema as it stands before it runs.
+--
+-- Every existing amount was extracted as spending and displayed as spending,
+-- so 'spent' is what the user has already been shown. Leaving them NULL would
+-- be more honest about what the model was never asked, but it would silently
+-- change totals they have already seen, which is worse. Reprocessing an entry
+-- re-reads the direction from the text and corrects the rows that were credits.
+--
+-- Only rows that carry an amount. A row with no amount has no direction to
+-- have, and stamping one would invent a fact about money that was never
+-- mentioned.
+
+UPDATE events SET amount_direction = 'spent'
+    WHERE amount IS NOT NULL AND amount_direction IS NULL;
 
 -- Spending questions filter on this before they sum, so it is worth indexing
 -- next to the date every such query already orders by.
-CREATE INDEX idx_events_direction ON events (amount_direction, event_date DESC);
+CREATE INDEX IF NOT EXISTS idx_events_direction
+    ON events (amount_direction, event_date DESC);
 
-PRAGMA user_version = 6;
+PRAGMA user_version = 7;
 `,
 ];
