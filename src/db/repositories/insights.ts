@@ -127,6 +127,42 @@ export async function moneyFlow(range: DateRange): Promise<MoneyFlow> {
   return row ?? { spent: 0, received: 0, unclear: 0 };
 }
 
+export type DayCategory = { date: LocalDate; category: Category };
+
+/**
+ * The category that ran through each day, for the calendar's dots. Phase 3
+ * left them neutral because an entry has no category of its own - categories
+ * live on events - and inventing one to colour a dot with would have been a
+ * claim the data did not support. This derives it instead of storing it: the
+ * most frequent category among the day's events, and nothing at all for a day
+ * whose entries are not summarized yet.
+ *
+ * Ties break on the alphabetically first category, so the same day always
+ * draws the same colour rather than flickering between two on each read.
+ */
+export async function listDayCategories(range: DateRange): Promise<DayCategory[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ date: string; category: Category }>(
+    `SELECT en.entry_date AS date, e.category, COUNT(*) AS hits
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE en.status != 'deleted'
+       AND en.entry_date BETWEEN ? AND ?
+     GROUP BY en.entry_date, e.category
+     ORDER BY en.entry_date, hits DESC, e.category ASC`,
+    range.start,
+    range.end,
+  );
+
+  // The first row per date wins: the ORDER BY above already put the most
+  // frequent category first within each day.
+  const seen = new Map<string, Category>();
+  for (const row of rows) {
+    if (!seen.has(row.date)) seen.set(row.date, row.category);
+  }
+  return [...seen.entries()].map(([date, category]) => ({ date, category }));
+}
+
 export type EntityCount = { id: number; name: string; count: number };
 
 export async function topEntities(range: DateRange, limit = 8): Promise<EntityCount[]> {

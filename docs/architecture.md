@@ -284,10 +284,10 @@ Work one phase at a time. Do not start the next phase's work early.
   interface, the serial processing queue, entity resolution, `review.tsx`,
   day detail with summary, events and tags, and status badges.
 
-  Still open from Phase 3, deliberately: the neutral dots on the calendar and
-  the neutral tile on each Home/Timeline row. Both need a dominant category
-  per entry, which now exists as `events.category` but is not denormalised
-  onto `entries`. Colour them when something needs it.
+  Left open at the end of Phase 3: the neutral dots on the calendar and the
+  neutral tile on each Home/Timeline row, both waiting on a dominant category
+  per day. The calendar dots were coloured in Phase 4.2 (below). The
+  Home/Timeline tile is still neutral.
 - **Phase 4 (done)** — Embeddings, the four-tier retrieval router, Ask screen,
   source chips, the escalation log.
 - **Phase 4.1 (done)** — Trash and restore, and the escalation log viewer.
@@ -313,6 +313,39 @@ Work one phase at a time. Do not start the next phase's work early.
   really typed rather than the normalised key. Ordered by frequency, because
   a question asked once is noise and the same question asked eleven times is
   the next parser rule to write.
+- **Phase 4.2 (done)** — money direction, and the reference UI pass.
+
+  **`events.amount_direction`** (migration 006) is the one that mattered.
+  `amount` carried no direction, so every number the writer mentioned counted
+  as spending: "salary credited 30000" and "spent 30000" produced identical
+  rows, and one real entry read as 30780 spent where the truth was 280 spent
+  and 30000 received. Three values — `spent`, `received`, `NULL`.
+
+  **NULL is a state, not a gap.** An amount the entry never gave a direction
+  to stays out of both totals and is reported on its own. Defaulting it to
+  `spent` is precisely the bug, so the prompt is told to answer
+  "unspecified" rather than guess, and `normalize.py` drops anything that is
+  not one of the two words. `expenseByCategory`, `spendByCategory` and the
+  tier-1 `sum` answer all filter to `spent`.
+
+  Existing rows were backfilled to `spent`: that is what they were extracted
+  as and what the user has already been shown, so inventing uncertainty after
+  the fact would silently change totals they have seen. Reprocessing corrects
+  the ones that were credits.
+
+  **Calendar dots are coloured now**, by the day's dominant category —
+  `listDayCategories` derives it as the most frequent category among the
+  day's events rather than denormalising a column, with ties broken
+  alphabetically so a day does not change colour between reads. A day that is
+  written but not yet summarized keeps the neutral dot rather than being
+  given a category it has not earned. A legend under the grid names every
+  colour drawn, with each category's own icon, because colour never carries
+  meaning alone.
+
+  Also: the Home 2×2 grid and prompt banner, the Settings appearance picker
+  and `SettingsRow`, the Ask screen's real-vocabulary suggestions, and a
+  connection test that times out in 7 seconds and checks the secret against
+  the gateway's new gated `GET /verify`.
 - **Phase 5** — Insights, entity pages, tag management.
 - **Phase 6, with the installable build** — app lock and reminders. Both are
   deliberately held back: an app lock is theatre while the app runs inside
