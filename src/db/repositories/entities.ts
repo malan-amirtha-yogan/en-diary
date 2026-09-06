@@ -104,6 +104,30 @@ export async function getEntity(id: number): Promise<EntityRecord | null> {
  * user has actually written. Tier 1 matches against this and nothing else -
  * a name that was never written cannot be resolved, which is the point.
  */
+/**
+ * Names for the Ask screen's suggestions, most recently written about first.
+ * Suggestions are built from these rather than invented, so every one of them
+ * is a question the diary can actually answer - offering "When did I last see
+ * Priya?" to someone who has never written about a Priya is a dead end that
+ * teaches the user the feature does not work.
+ */
+export async function listRecentEntities(
+  limit = 12,
+): Promise<{ name: string; type: EntityType }[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ name: string; type: string }>(
+    `SELECT e.name, e.type
+     FROM entities e
+     JOIN events ev ON ev.entity_id = e.id
+     JOIN entries en ON en.id = ev.entry_id AND en.status != 'deleted'
+     GROUP BY e.id
+     ORDER BY e.last_seen_at DESC
+     LIMIT ?`,
+    limit,
+  );
+  return rows.map((row) => ({ name: row.name, type: row.type as EntityType }));
+}
+
 export async function listVocabularyEntities(): Promise<
   { id: number; name: string; aliases: string[] }[]
 > {

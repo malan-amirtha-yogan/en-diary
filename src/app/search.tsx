@@ -1,23 +1,32 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { AskStarters } from '@/components/search/ask-starters';
 import { LoadingDots } from '@/components/diary/loading-dots';
 import { SourceChips } from '@/components/search/source-chips';
 import { ThemedText } from '@/components/themed-text';
-import { EmptyState } from '@/components/ui/empty-state';
 import { Radius, Spacing, Typography } from '@/constants/theme';
+import { listRecentEntities } from '@/db/repositories/entities';
+import { listTagNames } from '@/db/repositories/tags';
 import { useTheme } from '@/hooks/use-theme';
 import { ask, askWithEntity, type AskResult } from '@/services/search/router';
+import {
+  availableKinds,
+  buildSuggestions,
+  suggestionsForKind,
+  type SuggestionInput,
+  type SuggestionKind,
+} from '@/services/search/suggestions';
 import type { EntityCandidate } from '@/services/search/parser';
 import type { AnswerSource } from '@/types/answer';
 
@@ -43,12 +52,39 @@ let nextId = 1;
 
 export default function AskScreen() {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const scroller = useRef<ScrollView>(null);
+  const field = useRef<TextInput>(null);
 
   const [question, setQuestion] = useState('');
   const [asked, setAsked] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [thinking, setThinking] = useState(false);
+  const [vocabulary, setVocabulary] = useState<SuggestionInput>({ entities: [], tags: [] });
+  const [kind, setKind] = useState<SuggestionKind | null>(null);
+
+  // Read on focus, not on mount: entities and tags appear as entries are
+  // summarized, so a diary that had nothing to suggest an hour ago may have
+  // plenty now.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      (async () => {
+        const [entities, tags] = await Promise.all([listRecentEntities(), listTagNames()]);
+        if (!active) return;
+        setVocabulary({ entities, tags });
+      })();
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
+
+  const kinds = useMemo(() => availableKinds(vocabulary), [vocabulary]);
+  const suggestions = useMemo(
+    () => (kind ? suggestionsForKind(kind, vocabulary) : buildSuggestions(vocabulary)),
+    [kind, vocabulary],
+  );
 
   const push = (message: Omit<Message, 'id'>) => {
     setMessages((current) => [...current, { ...message, id: nextId++ }]);
@@ -99,14 +135,18 @@ export default function AskScreen() {
     }
   };
 
-  const onAsk = () => {
-    const text = question.trim();
+  const submit = (raw: string) => {
+    const text = raw.trim();
     if (text.length === 0 || thinking) return;
     setQuestion('');
     setAsked(text);
     push({ role: 'you', text, note: null, sources: [], candidates: null });
     void run(ask(text));
   };
+
+  const onAsk = () => submit(question);
+
+  const sendable = question.trim().length > 0 && !thinking;
 
   const onChoose = (candidate: EntityCandidate) => {
     push({ role: 'you', text: candidate.name, note: null, sources: [], candidates: null });
@@ -115,24 +155,33 @@ export default function AskScreen() {
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]} edges={['top']}>
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ThemedText style={styles.heading}>Ask your diary</ThemedText>
+      {/* `padding` on Android too. Expo SDK 54+ runs edge-to-edge, where the
+          window no longer resizes for the keyboard, so leaving the behaviour
+          undefined left the composer sitting underneath it. */}
+      <KeyboardAvoidingView style={styles.container} behavior="padding">
+        <View style={styles.headerText}>
+          <ThemedText style={styles.heading}>Ask your diary</ThemedText>
+          <ThemedText style={styles.subheading} themeColor="textMuted">
+            Answered from your own entries, with a link back to each one.
+          </ThemedText>
+        </View>
 
         <ScrollView
           ref={scroller}
           contentContainerStyle={styles.thread}
           keyboardShouldPersistTaps="handled"
-          onContentSizeChange={() => scroller.current?.scrollToEnd({ animated: true })}>
+          keyboardDismissMode="on-drag"
+          onContentSizeChange={() => {
+            if (messages.length > 0) scroller.current?.scrollToEnd({ animated: true });
+          }}>
           {messages.length === 0 && !thinking ? (
-            <View style={styles.empty}>
-              <EmptyState
-                icon="chat-outline"
-                title="Ask about your own days"
-                body="People, places, spending, dates. Every answer links back to the entry it came from."
-              />
-            </View>
+            <AskStarters
+              kinds={kinds}
+              selected={kind}
+              suggestions={suggestions}
+              onSelectKind={setKind}
+              onAsk={submit}
+            />
           ) : null}
 
           {messages.map((message) => (
@@ -199,31 +248,50 @@ export default function AskScreen() {
           ) : null}
         </ScrollView>
 
-        {/* Sits directly above the tab bar, the way a chat box should. */}
-        <View style={[styles.composer, { borderTopColor: theme.border }]}>
-          <View style={[styles.field, { backgroundColor: theme.backgroundElement }]}>
+        {/* Sits directly above the tab bar, the way a chat box should. The
+            bottom inset is added by hand: the safe area is claimed at the top
+            only, so that the thread can scroll under the status bar. */}
+        <View
+          style={[
+            styles.composer,
+            { borderTopColor: theme.border, paddingBottom: Spacing.two + insets.bottom },
+          ]}>
+          <Pressable
+            onPress={() => field.current?.focus()}
+            accessibilityRole="search"
+            accessibilityLabel="Ask about your days"
+            style={[styles.field, { backgroundColor: theme.backgroundElement }]}>
+            <MaterialCommunityIcons name="magnify" size={20} color={theme.textMuted} />
             <TextInput
+              ref={field}
               style={[styles.input, { color: theme.text }]}
               value={question}
               onChangeText={setQuestion}
               onSubmitEditing={onAsk}
-              placeholder="Ask about your days"
+              placeholder="e.g. What did I spend on food?"
               placeholderTextColor={theme.textMuted}
               returnKeyType="send"
               multiline
+              // Without this a multiline field on Android treats Enter as a
+              // newline and never fires onSubmitEditing, so the send key on
+              // the keyboard silently did nothing.
+              submitBehavior="submit"
             />
             <Pressable
               onPress={onAsk}
-              disabled={question.trim().length === 0 || thinking}
-              hitSlop={8}
-              accessibilityLabel="Ask">
+              disabled={sendable === false}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !sendable }}
+              accessibilityLabel="Ask"
+              style={styles.send}>
               <MaterialCommunityIcons
                 name="arrow-up-circle"
                 size={30}
-                color={question.trim().length === 0 || thinking ? theme.textMuted : theme.accent}
+                color={sendable ? theme.accent : theme.textMuted}
               />
             </Pressable>
-          </View>
+          </Pressable>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -232,19 +300,20 @@ export default function AskScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  heading: {
-    ...Typography.title,
+  headerText: {
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.two,
+    paddingBottom: Spacing.three,
+    gap: 2,
   },
+  heading: Typography.title,
+  subheading: Typography.caption,
   thread: {
     paddingHorizontal: Spacing.four,
     paddingBottom: Spacing.four,
     gap: Spacing.three,
     flexGrow: 1,
   },
-  empty: { flex: 1, justifyContent: 'center' },
   bubbleRow: { flexDirection: 'row' },
   fromYou: { justifyContent: 'flex-end', paddingLeft: Spacing.six },
   fromDiary: { justifyContent: 'flex-start', paddingRight: Spacing.five },
@@ -266,7 +335,6 @@ const styles = StyleSheet.create({
   composer: {
     paddingHorizontal: Spacing.four,
     paddingTop: Spacing.two,
-    paddingBottom: Spacing.two,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   field: {
@@ -276,6 +344,18 @@ const styles = StyleSheet.create({
     padding: Spacing.two,
     paddingLeft: Spacing.three,
     borderRadius: Radius.large,
+    // Keeps a one-line field a comfortable 48dp before it grows.
+    minHeight: 48,
   },
-  input: { ...Typography.body, flex: 1, maxHeight: 120, paddingVertical: Spacing.two },
+  input: {
+    ...Typography.body,
+    flex: 1,
+    maxHeight: 120,
+    paddingVertical: Spacing.two,
+    // Android gives a TextInput its own padding and a minimum height that
+    // fight the row's alignment, so both are stated here.
+    paddingHorizontal: 0,
+    textAlignVertical: 'center',
+  },
+  send: { alignSelf: 'flex-end', paddingBottom: 2 },
 });
