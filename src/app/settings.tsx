@@ -493,6 +493,19 @@ export default function SettingsScreen() {
         />
 
         <SettingsRow
+          icon="database-search-outline"
+          title="Database"
+          value="Inspect"
+          chevron
+          onPress={() => router.push('/recover')}
+        />
+        <ThemedText style={styles.note} themeColor="textMuted">
+          Reads the database directly, without migrating it, and can copy it out.
+          Use it when a screen looks empty: an entry the app cannot read is not
+          an entry that is gone.
+        </ThemedText>
+
+        <SettingsRow
           icon="delete-outline"
           title="Trash"
           value={
