@@ -13,7 +13,13 @@ let connection: Promise<SQLite.SQLiteDatabase> | null = null;
  */
 export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!connection) {
-    connection = open();
+    // A failed open must not be cached. Holding on to the rejected promise
+    // meant one bad migration poisoned every later call with the same opaque
+    // error, and nothing short of killing the app could retry it.
+    connection = open().catch((error: unknown) => {
+      connection = null;
+      throw error;
+    });
   }
   return connection;
 }
@@ -43,9 +49,19 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = OFF;');
   try {
     for (let index = applied; index < MIGRATIONS.length; index += 1) {
-      await db.withTransactionAsync(async () => {
-        await db.execAsync(MIGRATIONS[index]);
-      });
+      try {
+        await db.withTransactionAsync(async () => {
+          await db.execAsync(MIGRATIONS[index]);
+        });
+      } catch (error) {
+        // SQLite's message alone ("no such column", "syntax error") does not
+        // say which migration produced it, and the number is the only thing
+        // that makes it findable.
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `Migration ${index + 1} of ${MIGRATIONS.length} failed, database left at version ${applied}: ${reason}`,
+        );
+      }
     }
 
     const violations = await db.getAllAsync('PRAGMA foreign_key_check');
