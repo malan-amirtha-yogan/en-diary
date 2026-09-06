@@ -32,6 +32,16 @@ async def health() -> dict[str, str]:
     return {"status": "ok", "model": get_settings().extraction_model}
 
 
+@app.get("/verify", dependencies=[Depends(require_secret)])
+async def verify() -> dict[str, str]:
+    """What /health cannot answer: whether the secret in the app matches the
+    one here. /health is deliberately open, so on its own it cannot tell a
+    working setup from a wrong token - the app used to pass its connection
+    test and then 401 on the first Summarize. Costs nothing: no model is
+    called, so the app can check this every time it is asked to."""
+    return {"status": "ok", "model": get_settings().extraction_model}
+
+
 @app.post(
     "/process-entry",
     response_model=ProcessEntryResponse,
