@@ -78,6 +78,9 @@ export type CategorySpend = { category: Category; total: number };
  * Only rupees. The app is single currency by design, so anything carrying a
  * different currency is left out rather than added to a total that would
  * then mean nothing.
+ *
+ * Spending only. Before `amount_direction` existed this summed every amount,
+ * so a credited salary appeared as the biggest expense of the month.
  */
 export async function spendByCategory(range: DateRange): Promise<CategorySpend[]> {
   const db = await getDatabase();
@@ -88,6 +91,7 @@ export async function spendByCategory(range: DateRange): Promise<CategorySpend[]
      WHERE en.status != 'deleted'
        AND e.event_date BETWEEN ? AND ?
        AND e.amount IS NOT NULL
+       AND e.amount_direction = 'spent'
        AND e.currency = 'INR'
      GROUP BY e.category
      ORDER BY total DESC`,
@@ -95,6 +99,32 @@ export async function spendByCategory(range: DateRange): Promise<CategorySpend[]
     range.end,
   );
   return rows;
+}
+
+export type MoneyFlow = { spent: number; received: number; unclear: number };
+
+/**
+ * The month in two figures. Kept apart on purpose: one number covering both
+ * directions is the bug this column was added to fix, and an amount the entry
+ * never gave a direction to belongs in neither.
+ */
+export async function moneyFlow(range: DateRange): Promise<MoneyFlow> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<MoneyFlow>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN e.amount_direction = 'spent'    THEN e.amount END), 0) AS spent,
+       COALESCE(SUM(CASE WHEN e.amount_direction = 'received' THEN e.amount END), 0) AS received,
+       COALESCE(SUM(CASE WHEN e.amount_direction IS NULL      THEN e.amount END), 0) AS unclear
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE en.status != 'deleted'
+       AND e.event_date BETWEEN ? AND ?
+       AND e.amount IS NOT NULL
+       AND e.currency = 'INR'`,
+    range.start,
+    range.end,
+  );
+  return row ?? { spent: 0, received: 0, unclear: 0 };
 }
 
 export type EntityCount = { id: number; name: string; count: number };
