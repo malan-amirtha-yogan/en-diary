@@ -16,12 +16,15 @@ import { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CategoryLegend } from '@/components/calendar/category-legend';
 import { MonthGrid } from '@/components/calendar/month-grid';
 import { PeriodSwitcher, type Period } from '@/components/calendar/period-switcher';
 import { DayRow } from '@/components/diary/day-row';
 import { ThemedText } from '@/components/themed-text';
+import { CATEGORIES } from '@/constants/categories';
 import { Spacing, Typography } from '@/constants/theme';
 import { listEntriesInRange } from '@/db/repositories/entries';
+import { listDayCategories, type DayCategory } from '@/db/repositories/insights';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { toLocalDate } from '@/lib/date';
@@ -57,6 +60,7 @@ export default function CalendarScreen() {
   const [period, setPeriod] = useState<Period>('month');
   const [anchor, setAnchor] = useState(new Date());
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [dayCategories, setDayCategories] = useState<DayCategory[]>([]);
 
   const range = useMemo(() => rangeFor(period, anchor), [period, anchor]);
 
@@ -68,8 +72,15 @@ export default function CalendarScreen() {
       void tick;
 
       (async () => {
-        const found = await listEntriesInRange(toLocalDate(range.start), toLocalDate(range.end));
-        if (active) setEntries(found);
+        const start = toLocalDate(range.start);
+        const end = toLocalDate(range.end);
+        const [found, days] = await Promise.all([
+          listEntriesInRange(start, end),
+          listDayCategories({ start, end }),
+        ]);
+        if (!active) return;
+        setEntries(found);
+        setDayCategories(days);
       })();
 
       return () => {
@@ -82,6 +93,18 @@ export default function CalendarScreen() {
     () => new Set(entries.map((entry) => entry.entryDate)),
     [entries],
   );
+
+  const categoryByDate = useMemo(
+    () => new Map(dayCategories.map((day) => [day.date, day.category])),
+    [dayCategories],
+  );
+
+  // Only the categories actually on the grid, so the legend never names a
+  // colour that is not drawn.
+  const legend = useMemo(() => {
+    const present = new Set(dayCategories.map((day) => day.category));
+    return CATEGORIES.filter((category) => present.has(category));
+  }, [dayCategories]);
 
   const openWriteFor = (date: string) =>
     router.push({ pathname: '/write', params: { date } });
@@ -114,15 +137,19 @@ export default function CalendarScreen() {
 
       <ScrollView contentContainerStyle={styles.content}>
         {period === 'year' ? null : (
-          <MonthGrid
-            anchor={period === 'week' ? range.start : anchor}
-            markedDates={markedDates}
-            onSelectDay={(date) => {
-              const match = entries.find((entry) => entry.entryDate === date);
-              if (match) router.push({ pathname: '/day/[id]', params: { id: String(match.id) } });
-            }}
-            onLongPressDay={openWriteFor}
-          />
+          <>
+            <MonthGrid
+              anchor={period === 'week' ? range.start : anchor}
+              markedDates={markedDates}
+              categoryByDate={categoryByDate}
+              onSelectDay={(date) => {
+                const match = entries.find((entry) => entry.entryDate === date);
+                if (match) router.push({ pathname: '/day/[id]', params: { id: String(match.id) } });
+              }}
+              onLongPressDay={openWriteFor}
+            />
+            <CategoryLegend categories={legend} />
+          </>
         )}
 
         <View style={styles.agenda}>

@@ -285,6 +285,16 @@ Do not add a database to the gateway. The phone is the source of truth.
 - The category enum is duplicated in `backend/app/schemas.py` and
   `backend/app/gemini.py`. `src/constants/categories.ts` is the source of truth:
   change it there, then the gateway, then write the migration.
+- The same goes for `AMOUNT_DIRECTIONS`, which lives in four places: the
+  constant, the SQL `CHECK` in migration 006, `AmountDirection` in
+  `schemas.py`, and the response-schema enum in `gemini.py`. The gateway's
+  enum carries a third value, `"unspecified"` - that is the sentinel the model
+  answers with when the entry does not say which way the money went, and
+  `normalize.py` turns it into a real `null`. It must never reach the app.
+- **Money has a direction and the two are never added together.** Anything
+  that sums `events.amount` must filter on `amount_direction` first. A credit
+  counted as spending is wrong by twice the amount, which is the bug migration
+  006 exists to fix - see [architecture.md](docs/architecture.md#build-phases).
 
 The full architecture, data model, retrieval design and phase plan are in
 [docs/architecture.md](docs/architecture.md).
