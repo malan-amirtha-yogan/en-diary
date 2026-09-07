@@ -122,8 +122,17 @@ export default function RecoverScreen() {
               disabled={busy}
               onPress={() =>
                 run(async () => {
-                  const { shared, bytes } = await shareDatabaseFile();
-                  return shared ? `Shared ${bytes} bytes.` : `Written to the app cache (${bytes} bytes).`;
+                  const { shared, bytes, unflushedBytes } = await shareDatabaseFile();
+                  const where = shared
+                    ? `Shared ${bytes} bytes.`
+                    : `Written to the app cache (${bytes} bytes).`;
+                  // Said out loud rather than assumed. A copy taken while the
+                  // write-ahead log still holds data is behind by that much,
+                  // and a backup you believe is complete is worse than one you
+                  // know is not.
+                  return unflushedBytes > 0
+                    ? `${where}\n\n${unflushedBytes} bytes could not be folded in from the write-ahead log, so this copy may be missing the newest entries. Close the app and try again.`
+                    : where;
                 })
               }
             />

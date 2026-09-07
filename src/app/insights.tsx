@@ -7,6 +7,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { CategoryBars } from '@/components/insights/category-bars';
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import {
   countByCategory,
@@ -22,9 +23,10 @@ import {
   type TagCount,
   type Totals,
 } from '@/db/repositories/insights';
+import { earliestEntryDate } from '@/db/repositories/entries';
 import { useTheme } from '@/hooks/use-theme';
 import { formatAmount, toLocalDate } from '@/lib/date';
-import { APP_START, PERIOD_LABEL, rangeFor, type Period } from '@/lib/period';
+import { DIARY_FLOOR, PERIOD_LABEL, rangeFor, type Period } from '@/lib/period';
 import { reportLoadFailure } from '@/lib/load';
 
 export default function InsightsScreen() {
@@ -39,14 +41,21 @@ export default function InsightsScreen() {
   const [entities, setEntities] = useState<EntityCount[]>([]);
   const [tags, setTags] = useState<TagCount[]>([]);
   const [flow, setFlow] = useState<MoneyFlow>({ spent: 0, received: 0, unclear: 0 });
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const range = useMemo(() => rangeFor(period), [period]);
-  const wholeDiary = useMemo(() => ({ start: APP_START, end: toLocalDate(new Date()) }), []);
 
   useEffect(() => {
     let active = true;
 
     (async () => {
+      // The whole diary starts at its own oldest entry, read from the table.
+      // It was a constant, and an entry dated before it - which the editor
+      // now allows, and an import always could - was left out of the two
+      // headline numbers while being counted by everything else.
+      const earliest = await earliestEntryDate();
+      const wholeDiary = { start: earliest ?? DIARY_FLOOR, end: toLocalDate(new Date()) };
+
       const [counted, everything, byCategory, spending, people, tagged, money] = await Promise.all([
         countTotals(range),
         countTotals(wholeDiary),
@@ -64,12 +73,18 @@ export default function InsightsScreen() {
       setEntities(people);
       setTags(tagged);
       setFlow(money);
-    })().catch((error: unknown) => reportLoadFailure('insights', error));
+      setLoadError(null);
+    })().catch((error: unknown) => {
+      // Every figure on this screen is meant to be one SQL counted. A failed
+      // read left them all at their initial zeros and drew them anyway, which
+      // reads as a month in which nothing happened.
+      if (active) setLoadError(reportLoadFailure('insights', error));
+    });
 
     return () => {
       active = false;
     };
-  }, [range, wholeDiary]);
+  }, [range]);
 
   const spentTotal = spend.reduce((sum, row) => sum + row.total, 0);
   const empty = totals !== null && totals.entries === 0;
@@ -110,13 +125,21 @@ export default function InsightsScreen() {
 
       {/* Above the period split on purpose: these two count the whole diary,
           not the chosen month, so putting them inside the scrolling body would
-          have them change when the toggle moves and they do not. */}
+          have them change when the toggle moves and they do not.
+
+          A dash while they are unknown, never a zero. "0 entries" is a claim
+          about the diary, and both a failed read and a read still in flight
+          used to make it. */}
       <View style={styles.tiles}>
-        <Tile label="Entries" value={`${allTime?.entries ?? 0}`} />
-        <Tile label="Days written" value={`${allTime?.days ?? 0}`} />
+        <Tile label="Entries" value={allTime ? `${allTime.entries}` : '—'} />
+        <Tile label="Days written" value={allTime ? `${allTime.days}` : '—'} />
       </View>
 
-      {empty ? (
+      {loadError ? (
+        <View style={styles.body}>
+          <LoadFailure message={loadError} />
+        </View>
+      ) : empty ? (
         <View style={styles.body}>
           <EmptyState
             icon="chart-donut"

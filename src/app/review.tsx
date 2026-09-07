@@ -9,6 +9,7 @@ import { EventRow } from '@/components/diary/event-row';
 import { ExpenseSummary } from '@/components/diary/expense-summary';
 import { TagPill } from '@/components/diary/tag-pill';
 import { ThemedText } from '@/components/themed-text';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { getEntryById, setEntryTitle } from '@/db/repositories/entries';
 import { listEventsForEntry, updateEvent, type EventPatch, type EventRecord } from '@/db/repositories/events';
@@ -30,6 +31,8 @@ export default function ReviewScreen() {
   const [customTitle, setCustomTitle] = useState('');
   const [newTag, setNewTag] = useState('');
   const [editing, setEditing] = useState<EventRecord | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [reloadToken, setReloadToken] = useState(0);
 
@@ -40,17 +43,31 @@ export default function ReviewScreen() {
       void reloadToken;
 
       (async () => {
-        const [found, foundEvents, foundTags] = await Promise.all([
-          getEntryById(entryId),
-          listEventsForEntry(entryId),
-          listTagsForEntry(entryId),
-        ]);
-        if (!active) return;
-        setEntry(found);
-        setEvents(foundEvents);
-        setTags(foundTags);
-        setTitle((current) => current || (found?.title ?? ''));
-      })().catch((error: unknown) => reportLoadFailure('review', error));
+        try {
+          const [found, foundEvents, foundTags] = await Promise.all([
+            getEntryById(entryId),
+            listEventsForEntry(entryId),
+            listTagsForEntry(entryId),
+          ]);
+          if (!active) return;
+          // Filtered like every other screen: a deleted entry is in the trash,
+          // and offering to retitle and retag it writes to a row the user
+          // believes is gone.
+          setEntry(found && found.status !== 'deleted' ? found : null);
+          setEvents(foundEvents);
+          setTags(foundTags);
+          setTitle((current) => current || (found?.title ?? ''));
+          setLoadError(null);
+          setLoaded(true);
+        } catch (error) {
+          // Was logged and nothing else, and `!entry` renders a bare coloured
+          // rectangle - so a read failure here was an app that had simply
+          // stopped, with no message and no way back.
+          if (!active) return;
+          setLoadError(reportLoadFailure('review', error));
+          setLoaded(true);
+        }
+      })();
 
       return () => {
         active = false;
@@ -72,7 +89,29 @@ export default function ReviewScreen() {
     router.back();
   };
 
-  if (!entry) return <SafeAreaView style={{ backgroundColor: theme.background, flex: 1 }} />;
+  if (!entry) {
+    return (
+      <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
+        <View style={styles.header}>
+          <Pressable onPress={() => router.back()} hitSlop={12} accessibilityLabel="Back">
+            <MaterialCommunityIcons name="arrow-left" size={22} color={theme.text} />
+          </Pressable>
+        </View>
+        {loadError ? (
+          <View style={styles.failure}>
+            <LoadFailure message={loadError} />
+          </View>
+        ) : loaded ? (
+          <View style={styles.missing}>
+            <ThemedText type="smallBold">Entry not found</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              It may have been deleted.
+            </ThemedText>
+          </View>
+        ) : null}
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -220,4 +259,6 @@ const styles = StyleSheet.create({
     borderRadius: Radius.small,
     alignItems: 'center',
   },
+  failure: { paddingHorizontal: Spacing.four },
+  missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.one },
 });

@@ -8,13 +8,21 @@ import { embedTexts } from '@/services/ai/embeddings';
  * gateway only ever turns text into numbers.
  */
 
-/** Both vectors come from the same model, so lengths always match. */
+/**
+ * Two vectors of different lengths are not comparable, and this used to
+ * compare them anyway - it walked the shorter of the two and returned a
+ * number that looked like a similarity. Vectors carry the model and the
+ * dimensions that produced them precisely because that can change, and after
+ * it changes a prefix comparison silently reorders every result.
+ */
 export function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length !== b.length) return 0;
+
   let dot = 0;
   let normA = 0;
   let normB = 0;
 
-  for (let index = 0; index < a.length && index < b.length; index += 1) {
+  for (let index = 0; index < a.length; index += 1) {
     dot += a[index] * b[index];
     normA += a[index] * a[index];
     normB += b[index] * b[index];
@@ -49,7 +57,19 @@ export async function findRelevantEntries(question: string): Promise<RelevantEnt
   const questionVector = embedded.vectors[0];
   if (!questionVector) return null;
 
-  const ranked = stored
+  // A stored vector of another width came from another model. It is not
+  // wrong, it is stale, and it has to be excluded out loud: silently scoring
+  // it 0 would hide the entry from tier 3 with nothing to say why.
+  const comparable = stored.filter((entry) => entry.vector.length === questionVector.length);
+  if (comparable.length < stored.length) {
+    console.warn(
+      `[semantic] ${stored.length - comparable.length} of ${stored.length} vectors were embedded ` +
+        `by a different model and cannot be compared. Re-run Sync to rebuild them.`,
+    );
+  }
+  if (comparable.length === 0) return null;
+
+  const ranked = comparable
     .map((entry) => ({
       entryId: entry.entryId,
       similarity: cosineSimilarity(questionVector, entry.vector),

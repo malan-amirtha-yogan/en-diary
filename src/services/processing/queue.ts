@@ -2,7 +2,6 @@ import {
   applyExtraction,
   clearProcessingQueue,
   incrementProcessingAttempts,
-  listProcessingEntries,
   listQueuedEntries,
   listUnsummarizedEntries,
   failAbandonedEntries,
@@ -17,7 +16,12 @@ import { ExtractionError, type Extractor } from '@/types/extraction';
 import type { Entry } from '@/types/entry';
 
 let extractor: Extractor = createBackendExtractor();
-let draining = false;
+/**
+ * The drain currently running, or null. A promise rather than a boolean so a
+ * second caller can WAIT for it instead of being told "busy" and walking away
+ * - see `drain`.
+ */
+let draining: Promise<void> | null = null;
 /** Bumped by clearQueue, so an in-flight entry knows its result is unwanted. */
 let generation = 0;
 
@@ -125,9 +129,14 @@ export async function syncAll(): Promise<SyncOutcome> {
 
   // Which of them are still not ready. Read back rather than counted from
   // processOne, because clearQueue may have dropped some mid-flight.
-  const stillWaiting = await listProcessingEntries();
-  const pendingIds = new Set(pending.map((entry) => entry.id));
-  const failed = stillWaiting.filter((entry) => pendingIds.has(entry.id)).length;
+  //
+  // Asked as "still unsummarized" rather than "still in the queue": after the
+  // drain an entry is ready, failed, or - if the queue was cleared under it -
+  // idle, and only the first of those is done. Counting queue membership
+  // instead let a cleared entry pass as summarized.
+  const stillWaiting = await listUnsummarizedEntries();
+  const waitingIds = new Set(stillWaiting.map((entry) => entry.id));
+  const failed = pending.filter((entry) => waitingIds.has(entry.id)).length;
 
   let embedded = 0;
   let embedError: string | null = null;
@@ -149,21 +158,32 @@ export async function syncAll(): Promise<SyncOutcome> {
   };
 }
 
-/** Serial on purpose: one entry at a time, in the order they were asked for. */
-export async function drain(): Promise<void> {
-  if (draining) return;
-  draining = true;
+/**
+ * Serial on purpose: one entry at a time, in the order they were asked for.
+ *
+ * A call made while a drain is already running JOINS it rather than returning
+ * straight away. Returning was right for `enqueue`, whose entry the running
+ * loop picks up on its next pass - but `syncAll` awaits this and then reads
+ * back what is left over, so a no-op meant it looked at entries that were
+ * still being processed and reported every one of them as a failure. Pressing
+ * Summarize and then Sync was enough to see it.
+ */
+export function drain(): Promise<void> {
+  if (!draining) {
+    draining = runDrain().finally(() => {
+      draining = null;
+    });
+  }
+  return draining;
+}
 
-  try {
-    for (;;) {
-      const [next] = await listQueuedEntries();
-      if (!next) break;
+async function runDrain(): Promise<void> {
+  for (;;) {
+    const [next] = await listQueuedEntries();
+    if (!next) break;
 
-      const shouldContinue = await processOne(next);
-      if (!shouldContinue) break;
-    }
-  } finally {
-    draining = false;
+    const shouldContinue = await processOne(next);
+    if (!shouldContinue) break;
   }
 }
 

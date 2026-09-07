@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadFailure } from '@/components/ui/load-failure';
 import type { AmountDirection } from '@/constants/categories';
 import { expenseMeta, isExpenseCategory, type ExpenseCategory } from '@/constants/expenses';
 import { Radius, Spacing, Typography } from '@/constants/theme';
@@ -35,6 +36,7 @@ export default function SpendCategoryScreen() {
 
   const [lines, setLines] = useState<ExpenseLine[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // A single day is a range whose ends are equal, so the query does not change.
   const range = useMemo(() => {
@@ -48,11 +50,20 @@ export default function SpendCategoryScreen() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const rows = await listExpenses(range, direction, category);
-      if (!active) return;
-      setLines(rows);
-      setLoaded(true);
-    })().catch((error: unknown) => reportLoadFailure('spend-category', error));
+      try {
+        const rows = await listExpenses(range, direction, category);
+        if (!active) return;
+        setLines(rows);
+        setLoadError(null);
+        setLoaded(true);
+      } catch (error) {
+        // `loaded` stayed false, so neither the empty state nor the list drew
+        // anything: a failed read was a blank screen under a confident ₹0.
+        if (!active) return;
+        setLoadError(reportLoadFailure('spend-category', error));
+        setLoaded(true);
+      }
+    })();
     return () => {
       active = false;
     };
@@ -97,9 +108,14 @@ export default function SpendCategoryScreen() {
           {params.day ? formatLongDate(range.start) : periodTitle(period)} ·{' '}
           {direction === 'spent' ? 'spent' : 'received'}
         </ThemedText>
-        <ThemedText style={[styles.total, { color: tint }]}>{formatAmount(total) ?? '₹0'}</ThemedText>
+        {/* A dash, not a zero, when the amounts could not be read. */}
+        <ThemedText style={[styles.total, { color: tint }]}>
+          {loadError ? '—' : (formatAmount(total) ?? '₹0')}
+        </ThemedText>
 
-        {loaded && lines.length === 0 ? (
+        <LoadFailure message={loadError} />
+
+        {loadError ? null : loaded && lines.length === 0 ? (
           <EmptyState
             icon="wallet-outline"
             title="Nothing here in this period"

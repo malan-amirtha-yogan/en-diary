@@ -71,6 +71,37 @@ function toEvent(row: EventRow): EventRecord {
   };
 }
 
+/**
+ * An event as it goes into an export: the record, plus the entity's name AND
+ * type so it can be resolved again on the way back in. Ids are not portable -
+ * they belong to the database that issued them - so the name is what travels.
+ */
+export type ExportableEvent = EventRecord & { entityType: EntityType | null };
+
+/**
+ * Every event in the diary, for the export.
+ *
+ * Export used to write entries alone, which made it a lossy backup of the one
+ * copy that exists: restoring from it brought back the writing and none of the
+ * structure, so Insights, the money totals and every tier-1 answer came back
+ * empty with the entries still marked `ready`.
+ */
+export async function listAllEvents(): Promise<ExportableEvent[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EventRow & { entity_type: EntityType | null }>(
+    `SELECT e.id, e.entry_id, e.entity_id, en.name AS entity_name, en.type AS entity_type,
+            e.action, e.category, e.amount, e.amount_direction, e.expense_category,
+            e.currency, e.event_date, e.time_value, e.time_granularity,
+            e.period, e.source_text, e.is_user_verified
+     FROM events e
+     JOIN entries en2 ON en2.id = e.entry_id
+     LEFT JOIN entities en ON en.id = e.entity_id
+     WHERE en2.status != 'deleted'
+     ORDER BY e.entry_id, e.id`,
+  );
+  return rows.map((row) => ({ ...toEvent(row), entityType: row.entity_type }));
+}
+
 export async function listEventsForEntry(entryId: number): Promise<EventRecord[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<EventRow>(
@@ -102,14 +133,20 @@ export async function replaceEventsForEntry(
   // Entity resolution happens before the transaction: each resolve is itself
   // a read plus a write, and nesting those inside would hold the write lock
   // across the whole batch.
-  const resolved = await Promise.all(
-    events.map(async (event) => ({
+  //
+  // One at a time, not Promise.all. Resolving is look-up-then-insert across
+  // two awaits, so running them together let two events naming the same new
+  // entity both miss the look-up and both insert it. Serially, the second one
+  // finds what the first created - which is the whole point of resolution.
+  const resolved: { event: ExtractedEvent; entityId: number | null }[] = [];
+  for (const event of events) {
+    resolved.push({
       event,
       entityId: event.entityName
         ? await resolveEntity(event.entityName, event.entityType ?? 'object', now)
         : null,
-    })),
-  );
+    });
+  }
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(

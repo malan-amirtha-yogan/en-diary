@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import {
   listDeletedEntries,
@@ -30,25 +31,57 @@ export default function TrashScreen() {
 
   const [entries, setEntries] = useState<Entry[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      const found = await listDeletedEntries();
-      if (!active) return;
-      setEntries(found);
-      setLoaded(true);
-    })().catch((error: unknown) => reportLoadFailure('trash', error));
+      try {
+        const found = await listDeletedEntries();
+        if (!active) return;
+        setEntries(found);
+        setLoadError(null);
+        setLoaded(true);
+      } catch (error) {
+        // "Nothing deleted" and "I could not read the trash" are the same
+        // picture, and the second one is alarming when it is wrong - this is
+        // the screen someone opens when they think an entry has gone.
+        if (!active) return;
+        setLoadError(reportLoadFailure('trash', error));
+        setLoaded(true);
+      }
+    })();
     return () => {
       active = false;
     };
   }, []);
 
+  /**
+   * Every action here waits for the write before it changes the list.
+   *
+   * They used to drop the row from the list first and let the promise go
+   * unhandled, so a failed write looked exactly like a successful one: the
+   * entry vanished from the trash and, being neither restored nor removed, was
+   * reachable from nowhere until the screen was opened again. On the one
+   * screen in the app whose whole job is getting an entry back, an action that
+   * silently does nothing is the worst thing it could do.
+   */
+  const act = (task: () => Promise<void>, failure: string) => {
+    void task().catch((error: unknown) => {
+      Alert.alert(failure, reportLoadFailure('trash', error));
+    });
+  };
+
   const onRestore = (entry: Entry) => {
-    void (async () => {
-      await restoreEntry(entry.id);
+    act(async () => {
+      const restored = await restoreEntry(entry.id);
+      // Guarded on `status = 'deleted'`, so a stale id changes no rows. Saying
+      // "restored" then would be a claim about a row that was never touched.
+      if (!restored) {
+        Alert.alert('Already restored', 'This entry is not in the trash any more.');
+      }
       setEntries((current) => current.filter((row) => row.id !== entry.id));
-    })();
+    }, 'Could not restore that entry');
   };
 
   const onPurge = (entry: Entry) => {
@@ -62,10 +95,10 @@ export default function TrashScreen() {
           text: 'Delete forever',
           style: 'destructive',
           onPress: () => {
-            void (async () => {
+            act(async () => {
               await purgeEntry(entry.id);
               setEntries((current) => current.filter((row) => row.id !== entry.id));
-            })();
+            }, 'Could not delete that entry');
           },
         },
       ],
@@ -82,10 +115,10 @@ export default function TrashScreen() {
           text: 'Empty',
           style: 'destructive',
           onPress: () => {
-            void (async () => {
+            act(async () => {
               await purgeDeletedEntries();
               setEntries([]);
-            })();
+            }, 'Could not empty the trash');
           },
         },
       ],
@@ -107,7 +140,9 @@ export default function TrashScreen() {
       </View>
 
       <ScrollView contentContainerStyle={styles.content}>
-        {entries.length === 0 ? (
+        <LoadFailure message={loadError} />
+
+        {loadError ? null : entries.length === 0 ? (
           loaded ? (
             <EmptyState
               icon="trash-can-outline"

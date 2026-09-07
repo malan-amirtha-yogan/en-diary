@@ -48,19 +48,38 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
 
   if (!event) return null;
 
+  /**
+   * The rupee figure, or null when the field is empty. Null ALSO for anything
+   * that is not a number, which is the case that needed fixing: this used to
+   * strip every non-digit and hand the remainder to Number, so "abc" became
+   * Number('') - which is 0, not NaN - and the finite check waved it through.
+   * A typo silently recorded a real event as costing zero rupees.
+   */
+  const typed = amount.trim();
+  const cleaned = typed.replace(/[^\d.]/g, '');
+  const parsedAmount =
+    cleaned === '' ? null : Number.isFinite(Number(cleaned)) ? Number(cleaned) : null;
+  // Empty is a valid answer - "no amount was written". A non-empty field that
+  // is not a number is a mistake, and it says so instead of saving a nothing.
+  const amountValid = typed === '' || parsedAmount !== null;
+
   const clockValid = granularity !== 'exact' || CLOCK.test(timeValue);
-  const canSave = action.trim().length > 0 && clockValid;
+  // "Part of day" with no part chosen is a granularity claiming a precision
+  // that is not there. It saved happily and then showed no time at all, and
+  // no time question could answer from it.
+  const periodValid = granularity !== 'period' || period !== null;
+  const canSave = action.trim().length > 0 && clockValid && periodValid && amountValid;
 
   const save = () => {
-    const parsedAmount = amount.trim() === '' ? null : Number(amount.replace(/[^\d.]/g, ''));
+    const money = parsedAmount;
     onSave({
       action: action.trim(),
       category,
-      amount: parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : null,
+      amount: money,
       // A direction without an amount means nothing, so it is cleared with the
       // amount rather than left behind pointing at a number that is gone.
-      amountDirection: parsedAmount !== null && Number.isFinite(parsedAmount) ? direction : null,
-      expenseCategory: parsedAmount !== null && Number.isFinite(parsedAmount) ? expense : null,
+      amountDirection: money !== null ? direction : null,
+      expenseCategory: money !== null ? expense : null,
       timeGranularity: granularity,
       timeValue: granularity === 'exact' ? timeValue : null,
       period: granularity === 'period' ? period : null,
@@ -147,6 +166,11 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
               placeholderTextColor={theme.textMuted}
               inputMode="numeric"
             />
+            {!amountValid ? (
+              <ThemedText style={styles.error} themeColor="textMuted">
+                That is not a number. Leave it empty if no amount was written.
+              </ThemedText>
+            ) : null}
 
             {/* Only once there is an amount: asking which way nothing moved is
                 noise. Entries written before this column existed have no
@@ -267,6 +291,7 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
             </View>
 
             {granularity === 'period' ? (
+              <>
               <View style={styles.chips}>
                 {PERIODS.map((value) => (
                   <Pressable
@@ -287,6 +312,12 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
                   </Pressable>
                 ))}
               </View>
+              {!periodValid ? (
+                <ThemedText style={styles.error} themeColor="textMuted">
+                  Choose which part of the day, or set the time to Not stated.
+                </ThemedText>
+              ) : null}
+              </>
             ) : null}
 
             {granularity === 'exact' ? (
