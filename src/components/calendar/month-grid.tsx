@@ -10,8 +10,9 @@ import {
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
+import { categoryColor, type Category } from '@/constants/categories';
 import { Spacing, Typography } from '@/constants/theme';
-import { useTheme } from '@/hooks/use-theme';
+import { useColorTheme, useTheme } from '@/hooks/use-theme';
 import { toLocalDate, type LocalDate } from '@/lib/date';
 
 const WEEK_STARTS_ON = 1;
@@ -22,17 +23,32 @@ type Props = {
   anchor: Date;
   /** Dates that have at least one entry. */
   markedDates: ReadonlySet<LocalDate>;
+  /**
+   * The category that ran through each day, where its entries have been
+   * summarized. A day that is written but not yet summarized is absent, and
+   * keeps the neutral dot rather than being given a category it has not
+   * earned.
+   */
+  categoryByDate?: ReadonlyMap<LocalDate, Category>;
   onSelectDay: (date: LocalDate) => void;
   onLongPressDay: (date: LocalDate) => void;
 };
 
 /**
- * The dot means "this day has an entry" and carries no category meaning in
- * Phase 2, so it is drawn in the muted text colour rather than a category
- * colour. The date number sits under it, so the dot is never alone.
+ * The dot means "this day has an entry", and takes the colour of the day's
+ * dominant category once there is one. Colour never carries that alone: the
+ * legend under the grid names every colour on screen, and opening the day
+ * shows the categories as labelled pills.
  */
-export function MonthGrid({ anchor, markedDates, onSelectDay, onLongPressDay }: Props) {
+export function MonthGrid({
+  anchor,
+  markedDates,
+  categoryByDate,
+  onSelectDay,
+  onLongPressDay,
+}: Props) {
   const theme = useTheme();
+  const scheme = useColorTheme();
   const today = new Date();
 
   const days = eachDayOfInterval({
@@ -76,7 +92,11 @@ export function MonthGrid({ anchor, markedDates, onSelectDay, onLongPressDay }: 
               <View
                 style={[
                   styles.dot,
-                  markedDates.has(date) && { backgroundColor: theme.textMuted },
+                  markedDates.has(date) && {
+                    backgroundColor: categoryByDate?.has(date)
+                      ? categoryColor(categoryByDate.get(date) as Category, scheme)
+                      : theme.textMuted,
+                  },
                 ]}
               />
             </Pressable>

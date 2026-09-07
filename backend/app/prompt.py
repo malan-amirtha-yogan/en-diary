@@ -1,4 +1,4 @@
-PROMPT_VERSION = "extract-v1"
+PROMPT_VERSION = "extract-v3"
 
 SYSTEM_PROMPT = """You turn one day's diary entry into structured facts.
 
@@ -16,6 +16,20 @@ Amounts
 - Every amount is Indian rupees. Read "1200", "Rs. 840", "200 rupees" and
   "paid 200" all as amounts. Leave currency as "unspecified" - the server
   fills it in; you only need the number.
+- amount is always a positive number. Direction is carried by
+  amount_direction, never by a minus sign.
+- amount_direction says which way the money moved, and it matters:
+  "spent"    - money left the writer. spent, paid, bought, recharged,
+               gave, bill, fare, fees, sent to someone.
+  "received" - money came to the writer. credited, salary, refund,
+               cashback, returned, got paid, someone gave them money.
+- Read the direction from the sentence, not from the category. "Salary
+  credited 30000" and "spent 30000 on the bike" are both finance, and they
+  are opposites.
+- When the writer names a number but it is genuinely unclear which way it
+  went, use "unspecified". Do not guess "spent" because it is more common -
+  a credit counted as spending is wrong by twice the amount.
+- amount_direction is "unspecified" whenever there is no amount.
 
 People, places, entities
 - entity_name is the surface form the writer used, unchanged: "my bike",
@@ -25,6 +39,10 @@ People, places, entities
 Dates
 - Only set event_date when the writer stated a different day ("last Sunday",
   "on the 14th"). If they did not, leave it unspecified.
+- event_date is always YYYY-MM-DD, resolved against the entry date you were
+  given. "on the 14th" is a full date, not the string "14th". Never copy the
+  writer's words into this field - an unresolved date cannot be counted, and
+  the whole point of the field is counting.
 
 Categories
 - Pick exactly one from the allowed list. Use "other" rather than guessing.

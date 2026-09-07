@@ -61,12 +61,21 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
     if granularity != "period":
         period = None
 
+    # Direction only means anything alongside an amount, and only the two
+    # words are accepted: anything else the model returns is money whose
+    # direction was not established, and guessing "spent" is how a credit ends
+    # up subtracted from the user's month.
+    direction = (_text(event.amount_direction) or "").lower()
+    if amount is None or direction not in ("spent", "received"):
+        direction = None
+
     return Event(
         action=event.action.strip(),
         category=event.category,
         entity_name=_text(event.entity_name),
         entity_type=event.entity_type if _text(event.entity_name) else None,
         amount=amount,
+        amount_direction=direction,  # type: ignore[arg-type]
         # En Diary is single currency. Any amount the writer wrote is rupees,
         # however they wrote it - "1200", "Rs. 840", "200 rupees", with or
         # without a symbol. This is a fixed property of the app, not a value
@@ -74,7 +83,11 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
         # itself is still only set when a number was actually written.
         currency=CURRENCY if amount is not None else None,
         # No date written means the entry's own date, which the user did write.
-        event_date=_text(event.event_date) or entry_date,
+        # `_date` and not `_text`: the model returns "12th" or "today" often
+        # enough, and that string went into the column Insights filters every
+        # range on. An event dated "12th" is in no range at all, so it stopped
+        # being counted anywhere rather than being counted on the wrong day.
+        event_date=_date(event.event_date) or entry_date,
         time_value=time_value,
         time_granularity=granularity,
         period=period,  # type: ignore[arg-type]

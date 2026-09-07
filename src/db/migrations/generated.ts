@@ -320,4 +320,80 @@ CREATE INDEX idx_escalations_created ON escalations (created_at DESC);
 
 PRAGMA user_version = 5;
 `,
+  // 006_amount_direction.sql
+  `-- En Diary — migration 006
+--
+-- Adds events.amount_direction: whether money moved out or in.
+--
+-- Why: amount carried no direction, so every number the writer mentioned was
+-- counted as spending. "Salary credited 9355" and "spent 760 on the bus fare"
+-- produced the same row, and Day detail, Insights and the tier-1 "how much did
+-- I spend" answer all reported money coming in as money going out. A total
+-- that is wrong by twice the amount is worse than no total.
+--
+-- NO CHECK CONSTRAINT, deliberately. The first version of this statement
+-- carried CHECK (amount_direction IN ('spent','received')) and on a real
+-- device it did not apply - while this migration's own PRAGMA user_version
+-- committed, leaving a database that claimed version 6 with no such column
+-- and every later migration failing against it. The values are enforced where
+-- they are produced instead: normalize.py on the gateway, toAmountDirection
+-- in the app, and the importer's parser. A constraint that silently does not
+-- apply is worth less than one the code actually holds to.
+--
+-- NOTHING ELSE BELONGS IN THIS FILE. The runner hands a whole migration to
+-- one execAsync, and a statement naming a column the same batch is adding
+-- fails to prepare against the schema as it stands. The index waits for 007.
+
+ALTER TABLE events ADD COLUMN amount_direction TEXT;
+
+PRAGMA user_version = 6;
+`,
+  // 007_amount_direction_backfill.sql
+  `-- En Diary — migration 007
+--
+-- Indexes events.amount_direction. Separate from 006 because it names the
+-- column 006 adds, and a migration is prepared as one batch against the
+-- schema as it stands before it runs.
+--
+-- IT DOES NOT BACKFILL. An earlier version stamped every existing amount as
+-- 'spent', on the reasoning that spending is what those rows had already been
+-- displayed as. That reasoning was wrong, and the diary it was about to run
+-- against proves it: of three amounts on file, one is "9355 credited to my
+-- account for Salary". Blanket 'spent' would have reported over ten thousand
+-- rupees of spending on a day the writer was paid - the very bug this column
+-- exists to fix, reintroduced by the migration meant to fix it.
+--
+-- So old amounts keep a NULL direction, which is what they honestly are: the
+-- model was never asked which way they went. NULL is counted in neither
+-- total and reported on its own, and the event editor can set it by hand.
+-- Never invent precision the writer did not write.
+
+CREATE INDEX IF NOT EXISTS idx_events_direction
+    ON events (amount_direction, event_date DESC);
+
+PRAGMA user_version = 7;
+`,
+  // 008_event_date_repair.sql
+  `-- En Diary — migration 008
+--
+-- Repairs event_date values that are not a date. The extraction prompt asked
+-- the model to set event_date "when the writer stated a different day" and
+-- never said in what format, so it returned what the writer wrote: "today",
+-- "12th", "last Sunday". normalize.py passed those straight through - it has
+-- an ISO check, but only the question path used it.
+--
+-- Every Insights query filters \`event_date BETWEEN start AND end\`. A row
+-- holding "12th" matches no range that exists, so those events were counted
+-- nowhere: not in the totals, not in the category split, not in money in or
+-- out, not in top entities. They were not lost, only invisible.
+--
+-- The entry's own date is the only honest replacement. The day the writer
+-- meant is not recoverable from "12th" - which month, which year - and the
+-- entry date is what an event with no stated day already gets.
+UPDATE events
+   SET event_date = (SELECT en.entry_date FROM entries en WHERE en.id = events.entry_id)
+ WHERE event_date NOT GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]';
+
+PRAGMA user_version = 8;
+`,
 ];

@@ -5,15 +5,18 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { DayRow } from '@/components/diary/day-row';
+import { PromptBanner } from '@/components/diary/prompt-banner';
 import { ShortcutCard } from '@/components/diary/shortcut-card';
 import { ThemedText } from '@/components/themed-text';
 import { AvatarButton } from '@/components/ui/avatar-button';
-import { Radius, Spacing, Typography } from '@/constants/theme';
+import { LoadFailure } from '@/components/ui/load-failure';
+import { Spacing, Typography } from '@/constants/theme';
 import { listEntries, listEntryDates } from '@/db/repositories/entries';
 import { SETTING_USER_NAME, getSetting } from '@/db/repositories/settings';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
 import { formatLongDate, toLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 import { currentStreak } from '@/lib/streak';
 import { getAvatarUri } from '@/services/avatar';
 import type { Entry } from '@/types/entry';
@@ -28,9 +31,11 @@ export default function HomeScreen() {
 
   const [recent, setRecent] = useState<Entry[]>([]);
   const [streak, setStreak] = useState(0);
+  const [daysThisMonth, setDaysThisMonth] = useState(0);
   const [name, setName] = useState<string | null>(null);
   const [avatarUri, setAvatarUri] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -40,18 +45,30 @@ export default function HomeScreen() {
       void tick;
 
       (async () => {
-        const [entries, dates, storedName, storedAvatar] = await Promise.all([
-          listEntries(RECENT_LIMIT),
-          listEntryDates(),
-          getSetting(SETTING_USER_NAME),
-          getAvatarUri(),
-        ]);
-        if (!active) return;
-        setRecent(entries);
-        setStreak(currentStreak(dates, today));
-        setName(storedName);
-        setAvatarUri(storedAvatar);
-        setLoaded(true);
+        try {
+          const [entries, dates, storedName, storedAvatar] = await Promise.all([
+            listEntries(RECENT_LIMIT),
+            listEntryDates(),
+            getSetting(SETTING_USER_NAME),
+            getAvatarUri(),
+          ]);
+          if (!active) return;
+          setRecent(entries);
+          setStreak(currentStreak(dates, today));
+          // The badge counts days written this month, which is a number the
+          // calendar itself would show - never a bare dot the user has to guess.
+          setDaysThisMonth(dates.filter((date) => date.startsWith(today.slice(0, 7))).length);
+          setName(storedName);
+          setAvatarUri(storedAvatar);
+          setLoadError(null);
+          setLoaded(true);
+        } catch (error) {
+          // Without this the rejection goes unhandled and Home quietly shows
+          // "Start your first day" to someone who has written a hundred.
+          if (!active) return;
+          setLoadError(reportLoadFailure('home', error));
+          setLoaded(true);
+        }
       })();
 
       return () => {
@@ -77,53 +94,42 @@ export default function HomeScreen() {
           <AvatarButton name={name} imageUri={avatarUri} onPress={() => router.push('/settings')} />
         </View>
 
-        <Pressable
-          onPress={() => router.push('/write')}
-          style={({ pressed }) => [
-            styles.writeCard,
-            { backgroundColor: pressed ? theme.backgroundSelected : theme.accent },
-          ]}>
-          <MaterialCommunityIcons name="pencil-outline" size={22} color={theme.accentText} />
-          <View style={styles.writeText}>
-            <ThemedText style={styles.writeTitle} themeColor="accentText">
-              Write today
-            </ThemedText>
-            <ThemedText style={styles.writeSubtitle} themeColor="accentText">
-              Start a new entry
-            </ThemedText>
-          </View>
-        </Pressable>
+        <PromptBanner date={today} />
 
+        {/* Four cards, two by two. Write is the accent one because it is the
+            only thing on this screen the user came here to do. */}
         <View style={styles.shortcuts}>
+          <ShortcutCard
+            icon="pencil-outline"
+            title="Write today"
+            subtitle="Start a new entry"
+            tone="accent"
+            onPress={() => router.push('/write')}
+          />
           <ShortcutCard
             icon="calendar-blank-outline"
             title="Calendar"
             subtitle="View your days"
+            badge={daysThisMonth > 0 ? String(daysThisMonth) : null}
             onPress={() => router.push('/calendar')}
           />
+        </View>
+        <View style={styles.shortcuts}>
           <ShortcutCard
             icon="chart-donut"
             title="Insights"
             subtitle="Your patterns"
             onPress={() => router.push('/insights')}
           />
+          <ShortcutCard
+            icon="magnify"
+            title="Ask your diary"
+            subtitle="Find anything"
+            onPress={() => router.push('/search')}
+          />
         </View>
 
-        <Pressable
-          onPress={() => router.push('/search')}
-          style={({ pressed }) => [
-            styles.askBar,
-            {
-              borderColor: theme.border,
-              backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
-            },
-          ]}>
-          <MaterialCommunityIcons name="magnify" size={18} color={theme.textMuted} />
-          <ThemedText style={styles.askText} themeColor="textMuted">
-            Ask about your days...
-          </ThemedText>
-          <MaterialCommunityIcons name="microphone-outline" size={18} color={theme.textMuted} />
-        </Pressable>
+        <LoadFailure message={loadError} />
 
         {recent.length > 0 ? (
           <View style={styles.section}>
@@ -142,7 +148,7 @@ export default function HomeScreen() {
               />
             ))}
           </View>
-        ) : loaded ? (
+        ) : loaded && !loadError ? (
           <View style={styles.empty}>
             <MaterialCommunityIcons name="text-box-outline" size={30} color={theme.textMuted} />
             <ThemedText style={styles.emptyTitle}>Start your first day</ThemedText>
@@ -169,27 +175,7 @@ const styles = StyleSheet.create({
   headerText: { flex: 1, gap: 2 },
   greeting: Typography.title,
   subtitle: Typography.caption,
-  writeCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.three,
-    padding: Spacing.four,
-    borderRadius: Radius.medium,
-  },
-  writeText: { flex: 1, gap: 1 },
-  writeTitle: Typography.label,
-  writeSubtitle: { ...Typography.caption, opacity: 0.85 },
   shortcuts: { flexDirection: 'row', gap: Spacing.three },
-  askBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.two,
-    paddingVertical: Spacing.three,
-    paddingHorizontal: Spacing.three,
-    borderRadius: Radius.medium,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  askText: { ...Typography.caption, flex: 1 },
   section: { gap: Spacing.two, marginTop: Spacing.one },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionTitle: Typography.label,

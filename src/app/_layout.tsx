@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 import AppTabs from '@/components/app-tabs';
 import { getDatabase } from '@/db/database';
 import { useColorTheme } from '@/hooks/use-theme';
+import { reportLoadFailure } from '@/lib/load';
 import { resume } from '@/services/processing/queue';
 import { loadThemeMode } from '@/store/theme';
 
@@ -23,6 +24,13 @@ export default function RootLayout() {
         await getDatabase();
         await loadThemeMode();
         await resume();
+      } catch (error) {
+        // try/finally without a catch still rejects, and this is the first
+        // thing that runs - so a database that will not open surfaced as an
+        // anonymous "Uncaught (in promise)" before any screen existed to
+        // explain it. The screens handle their own failures and say so; this
+        // only has to stop the rejection escaping and let them mount.
+        reportLoadFailure('startup', error);
       } finally {
         setReady(true);
         await SplashScreen.hideAsync();
@@ -34,7 +42,9 @@ export default function RootLayout() {
   // was killed is picked back up here.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void resume();
+      if (state === 'active') {
+        void resume().catch((error: unknown) => reportLoadFailure('foreground', error));
+      }
     });
     return () => subscription.remove();
   }, []);

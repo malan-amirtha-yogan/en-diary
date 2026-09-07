@@ -136,8 +136,20 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
 
   // Only events that carry an amount. "spent a lot" has none, and counting
   // it as zero would be inventing a number the writer never wrote.
-  const row = await db.getFirstAsync<{ total: number | null; entries: number }>(
-    `SELECT SUM(e.amount) AS total, COUNT(DISTINCT e.entry_id) AS entries
+  //
+  // Spending only. Summing every amount regardless of direction reported a
+  // credited salary as money the user had spent - wrong by twice the amount,
+  // and stated with all the confidence of a number SQL counted.
+  const row = await db.getFirstAsync<{
+    total: number | null;
+    entries: number;
+    received: number | null;
+    unclear: number | null;
+  }>(
+    `SELECT SUM(CASE WHEN e.amount_direction = 'spent' THEN e.amount END) AS total,
+            COUNT(DISTINCT CASE WHEN e.amount_direction = 'spent' THEN e.entry_id END) AS entries,
+            SUM(CASE WHEN e.amount_direction = 'received' THEN e.amount END) AS received,
+            SUM(CASE WHEN e.amount_direction IS NULL THEN e.amount END) AS unclear
      FROM events e
      JOIN entries en ON en.id = e.entry_id
      WHERE ${where.clause} AND e.amount IS NOT NULL`,
@@ -146,6 +158,8 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
 
   const total = row?.total ?? null;
   const entries = row?.entries ?? 0;
+  const received = row?.received ?? null;
+  const unclear = row?.unclear ?? null;
 
   const rows = await db.getAllAsync<SourceRow>(
     `SELECT e.entry_id, en.entry_date, en.title, e.source_text AS snippet
@@ -158,6 +172,22 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
   );
 
   if (total === null) {
+    // Money was written down, just none of it going out. Saying "no amounts"
+    // while the entries plainly contain some reads as the app being wrong.
+    if (received !== null) {
+      return {
+        text: `Nothing spent on ${subject(query)}${when(query)}, but ${formatAmount(received)} came in.`,
+        sources: toSources(rows),
+        tier: 1,
+      };
+    }
+    if (unclear !== null) {
+      return {
+        text: `${formatAmount(unclear)} written down for ${subject(query)}${when(query)}, but the entries do not say whether it went out or came in.`,
+        sources: toSources(rows),
+        tier: 1,
+      };
+    }
     return {
       text: `No amounts written down for ${subject(query)}${when(query)}.`,
       sources: toSources(rows),
@@ -166,8 +196,9 @@ async function sumAnswer(query: StructuredQuery): Promise<Answer> {
   }
 
   const across = entries === 1 ? '1 entry' : `${entries} entries`;
+  const alsoIn = received !== null ? ` ${formatAmount(received)} came in.` : '';
   return {
-    text: `${formatAmount(total)} on ${subject(query)}${when(query)}, across ${across}.`,
+    text: `${formatAmount(total)} on ${subject(query)}${when(query)}, across ${across}.${alsoIn}`,
     sources: toSources(rows),
     tier: 1,
   };

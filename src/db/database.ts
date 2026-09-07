@@ -13,7 +13,13 @@ let connection: Promise<SQLite.SQLiteDatabase> | null = null;
  */
 export function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (!connection) {
-    connection = open();
+    // A failed open must not be cached. Holding on to the rejected promise
+    // meant one bad migration poisoned every later call with the same opaque
+    // error, and nothing short of killing the app could retry it.
+    connection = open().catch((error: unknown) => {
+      connection = null;
+      throw error;
+    });
   }
   return connection;
 }
@@ -34,7 +40,23 @@ async function open(): Promise<SQLite.SQLiteDatabase> {
 async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const applied = row?.user_version ?? 0;
-  if (applied >= MIGRATIONS.length) return;
+
+  // Loud on purpose. A schema that is behind the code fails later as a bare
+  // "no such column", pointing at the query rather than at the migration that
+  // never ran, and the version numbers are the only thing that tells the two
+  // apart. One line per launch is worth it.
+  console.log(`[db] schema at version ${applied}, code expects ${MIGRATIONS.length}`);
+
+  await repairMissingColumns(db);
+
+  if (applied >= MIGRATIONS.length) {
+    // The stamp says migrated, so anything missing now is a database whose
+    // version ran ahead of its schema - a migration that stamped its version
+    // and then had its own changes rolled back. Trusting the number here is
+    // what turns that into an unexplained crash on the first query.
+    await verifySchema(db, applied);
+    return;
+  }
 
   // SQLite cannot alter a CHECK, so a migration that changes one has to
   // rebuild the table: create, copy, drop, rename. Foreign keys must be off
@@ -43,9 +65,19 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA foreign_keys = OFF;');
   try {
     for (let index = applied; index < MIGRATIONS.length; index += 1) {
-      await db.withTransactionAsync(async () => {
-        await db.execAsync(MIGRATIONS[index]);
-      });
+      try {
+        await db.withTransactionAsync(async () => {
+          await db.execAsync(MIGRATIONS[index]);
+        });
+      } catch (error) {
+        // SQLite's message alone ("no such column", "syntax error") does not
+        // say which migration produced it, and the number is the only thing
+        // that makes it findable.
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(
+          `Migration ${index + 1} of ${MIGRATIONS.length} failed, database left at version ${applied}: ${reason}`,
+        );
+      }
     }
 
     const violations = await db.getAllAsync('PRAGMA foreign_key_check');
@@ -54,5 +86,79 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
     }
   } finally {
     await db.execAsync('PRAGMA foreign_keys = ON;');
+  }
+
+  const after = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
+  console.log(`[db] migrated ${applied} -> ${after?.user_version ?? 0}`);
+  await verifySchema(db, after?.user_version ?? 0);
+}
+
+/**
+ * Columns that must exist, added straight in if they do not.
+ *
+ * SQL has no ADD COLUMN IF NOT EXISTS, so a migration that adds one can only
+ * be run when the version stamp says it has not been. That is fine right up
+ * until the stamp is wrong - and on a real device it was: migration 006's
+ * `PRAGMA user_version = 6` committed while its `ALTER TABLE` did not, and
+ * the database sat at version 6 with no such column, every launch failing the
+ * next migration against it. No migration could fix that, because as far as
+ * the stamp was concerned 006 had already run.
+ *
+ * This checks the table rather than the number. It is idempotent, it runs
+ * before the migration loop, and on a healthy database it does nothing.
+ */
+const REPAIRABLE_COLUMNS: { table: string; column: string; definition: string }[] = [
+  // Plain TEXT, no CHECK: the CHECK is what did not survive on that device,
+  // and the values are enforced in code on every path that writes them.
+  { table: 'events', column: 'amount_direction', definition: 'TEXT' },
+];
+
+async function repairMissingColumns(db: SQLite.SQLiteDatabase): Promise<void> {
+  for (const { table, column, definition } of REPAIRABLE_COLUMNS) {
+    const tables = await db.getAllAsync<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
+      table,
+    );
+    // Nothing to repair before the table that would hold it exists. A fresh
+    // install has no tables at all and gets the column from the migration.
+    if (tables.length === 0) continue;
+
+    const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+    if (columns.some((existing) => existing.name === column)) continue;
+
+    // One statement, its own call. Nothing in the batch can depend on a
+    // schema this same batch is changing.
+    console.warn(`[db] ${table}.${column} is missing; adding it`);
+    await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
+/**
+ * Columns the code cannot run without, checked against what the file really
+ * has. `PRAGMA user_version` is a number a migration writes about itself, so
+ * it can say 6 while the schema is at 5; only the table tells the truth.
+ */
+const REQUIRED_COLUMNS: Record<string, readonly string[]> = {
+  events: ['amount', 'amount_direction', 'category', 'entry_id'],
+  entries: ['status', 'processing_status', 'suggested_titles'],
+};
+
+async function verifySchema(db: SQLite.SQLiteDatabase, version: number): Promise<void> {
+  for (const [table, required] of Object.entries(REQUIRED_COLUMNS)) {
+    const columns = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+    const present = new Set(columns.map((column) => column.name));
+    const missing = required.filter((column) => !present.has(column));
+    if (missing.length > 0) {
+      // Deliberately does NOT tell anyone to clear app data. The phone is the
+      // only copy - the gateway stores nothing and there is no import - so
+      // wiping it to fix a schema problem trades a recoverable bug for
+      // permanent data loss. The fix is a migration, not a reset.
+      throw new Error(
+        `Database says version ${version} but ${table} is missing ${missing.join(', ')}. ` +
+          `The schema and the version stamp disagree, which is a migration bug. ` +
+          `Your entries are still in the database - do not clear the app's data. ` +
+          `Export from Settings first, then fix the migration.`,
+      );
+    }
   }
 }

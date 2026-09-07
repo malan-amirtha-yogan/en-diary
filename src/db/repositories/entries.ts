@@ -188,6 +188,59 @@ export async function purgeDeletedEntries(): Promise<number> {
   return result.changes;
 }
 
+/**
+ * Every entry's identity as the importer sees it: the day plus the text. Two
+ * databases share no ids - the file's ids belong to the database it came from
+ * - so this is what says "I already have this one".
+ */
+export async function listEntryKeys(): Promise<Set<string>> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ entry_date: string; raw_text: string }>(
+    'SELECT entry_date, raw_text FROM entries',
+  );
+  return new Set(rows.map((row) => `${row.entry_date} ${row.raw_text.trim()}`));
+}
+
+/**
+ * Writes an entry that came from a file, and returns the id it was given.
+ *
+ * Its old id is deliberately not reused. Ids belong to the database that
+ * issued them, and forcing one in would either collide with a live entry or
+ * silently overwrite it - which is the opposite of what someone restoring a
+ * backup wants. Events are reattached through the returned id instead.
+ */
+export async function insertImportedEntry(input: {
+  entryDate: LocalDate;
+  rawText: string;
+  cleanedText: string | null;
+  title: string | null;
+  summary: string | null;
+  status: string;
+  processingStatus: string;
+  suggestedTitles: string[];
+  createdAt: string;
+  updatedAt: string;
+}): Promise<number> {
+  const db = await getDatabase();
+  const result = await db.runAsync(
+    `INSERT INTO entries (entry_date, raw_text, cleaned_text, title, summary,
+                          status, processing_status, suggested_titles,
+                          created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    input.entryDate,
+    input.rawText,
+    input.cleanedText,
+    input.title,
+    input.summary,
+    input.status,
+    input.processingStatus,
+    input.suggestedTitles.length > 0 ? JSON.stringify(input.suggestedTitles) : null,
+    input.createdAt,
+    input.updatedAt,
+  );
+  return result.lastInsertRowId;
+}
+
 /** Inclusive on both ends. Drives the calendar grid and its agenda list. */
 export async function listEntriesInRange(
   startDate: LocalDate,

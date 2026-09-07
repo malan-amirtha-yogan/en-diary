@@ -5,6 +5,11 @@ from pydantic import BaseModel, Field
 # These enums mirror src/constants/categories.ts. That file is the source of
 # truth; if you add a category there, add it here and write a migration that
 # rebuilds the SQL CHECK.
+# Which way the money moved. Without this every number the writer mentioned
+# counted as spending, so "salary credited 30000" and "spent 30000" produced
+# the same row and the totals were wrong by twice the amount.
+AmountDirection = Literal["spent", "received"]
+
 Category = Literal[
     "work",
     "family",
@@ -60,6 +65,7 @@ class ModelEvent(BaseModel):
     entity_name: str = UNSPECIFIED
     entity_type: EntityType = "object"
     amount: float = NO_AMOUNT
+    amount_direction: str = UNSPECIFIED
     currency: str = UNSPECIFIED
     event_date: str = UNSPECIFIED
     time_value: str = UNSPECIFIED
@@ -85,6 +91,7 @@ class Event(BaseModel):
     entity_name: str | None
     entity_type: EntityType | None
     amount: float | None
+    amount_direction: AmountDirection | None
     currency: str | None
     event_date: str | None
     time_value: str | None

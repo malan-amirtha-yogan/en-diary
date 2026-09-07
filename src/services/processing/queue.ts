@@ -48,7 +48,12 @@ function notify(): void {
 export async function enqueue(entryId: number): Promise<void> {
   await setProcessingStatus(entryId, 'queued');
   notify();
-  void drain();
+  // Fire and forget by design - nothing on screen waits for it - but a
+  // rejection still has to land somewhere, or it surfaces as an anonymous
+  // unhandled promise with no clue that the queue produced it.
+  void drain().catch((error: unknown) => {
+    console.warn(`[queue] drain stopped: ${error instanceof Error ? error.message : String(error)}`);
+  });
 }
 
 /**

@@ -12,17 +12,20 @@ import { Radius, Spacing, Typography } from '@/constants/theme';
 import {
   countByCategory,
   countTotals,
+  moneyFlow,
   spendByCategory,
   topEntities,
   topTags,
   type CategoryCount,
   type CategorySpend,
   type EntityCount,
+  type MoneyFlow,
   type TagCount,
   type Totals,
 } from '@/db/repositories/insights';
 import { useTheme } from '@/hooks/use-theme';
 import { formatAmount, toLocalDate } from '@/lib/date';
+import { reportLoadFailure } from '@/lib/load';
 
 type Period = 'month' | 'previous' | 'year';
 
@@ -51,6 +54,7 @@ export default function InsightsScreen() {
   const [spend, setSpend] = useState<CategorySpend[]>([]);
   const [entities, setEntities] = useState<EntityCount[]>([]);
   const [tags, setTags] = useState<TagCount[]>([]);
+  const [flow, setFlow] = useState<MoneyFlow>({ spent: 0, received: 0, unclear: 0 });
 
   const range = useMemo(() => rangeFor(period), [period]);
 
@@ -58,12 +62,13 @@ export default function InsightsScreen() {
     let active = true;
 
     (async () => {
-      const [counted, byCategory, spending, people, tagged] = await Promise.all([
+      const [counted, byCategory, spending, people, tagged, money] = await Promise.all([
         countTotals(range),
         countByCategory(range),
         spendByCategory(range),
         topEntities(range),
         topTags(range),
+        moneyFlow(range),
       ]);
       if (!active) return;
       setTotals(counted);
@@ -71,7 +76,8 @@ export default function InsightsScreen() {
       setSpend(spending);
       setEntities(people);
       setTags(tagged);
-    })();
+      setFlow(money);
+    })().catch((error: unknown) => reportLoadFailure('insights', error));
 
     return () => {
       active = false;
@@ -90,22 +96,29 @@ export default function InsightsScreen() {
         <ThemedText style={styles.heading}>Insights</ThemedText>
       </View>
 
-      <View style={[styles.periods, { backgroundColor: theme.backgroundElement }]}>
-        {(['month', 'previous', 'year'] as Period[]).map((option) => (
-          <Pressable
-            key={option}
-            onPress={() => setPeriod(option)}
-            accessibilityRole="radio"
-            accessibilityState={{ selected: period === option }}
-            style={[
-              styles.period,
-              period === option ? { backgroundColor: theme.backgroundSelected } : null,
-            ]}>
-            <ThemedText type="smallBold" themeColor={period === option ? 'text' : 'textMuted'}>
-              {PERIOD_LABEL[option]}
-            </ThemedText>
-          </Pressable>
-        ))}
+      <View style={styles.periods} accessibilityRole="radiogroup">
+        {(['month', 'previous', 'year'] as Period[]).map((option) => {
+          const active = period === option;
+          return (
+            <Pressable
+              key={option}
+              onPress={() => setPeriod(option)}
+              accessibilityRole="radio"
+              accessibilityState={{ selected: active }}
+              style={({ pressed }) => [
+                styles.period,
+                {
+                  borderColor: active ? theme.accent : theme.border,
+                  backgroundColor:
+                    active || pressed ? theme.backgroundSelected : theme.backgroundElement,
+                },
+              ]}>
+              <ThemedText type="smallBold" themeColor={active ? 'text' : 'textMuted'}>
+                {PERIOD_LABEL[option]}
+              </ThemedText>
+            </Pressable>
+          );
+        })}
       </View>
 
       {empty ? (
@@ -125,11 +138,48 @@ export default function InsightsScreen() {
             <Tile label="Events" value={`${totals?.events ?? 0}`} />
           </View>
 
+          {/* Two figures, never one. A credited salary added into spending is
+              the bug amount_direction exists to prevent. */}
+          {flow.spent > 0 || flow.received > 0 || flow.unclear > 0 ? (
+            <View style={styles.section}>
+              <ThemedText style={styles.sectionLabel} themeColor="textMuted">
+                Money
+              </ThemedText>
+              <View style={styles.flowRow}>
+                <FlowTile
+                  label="Spent"
+                  value={formatAmount(flow.spent) ?? '0'}
+                  icon="arrow-top-right"
+                  tint={theme.danger}
+                />
+                <FlowTile
+                  label="Received"
+                  value={formatAmount(flow.received) ?? '0'}
+                  icon="arrow-bottom-left"
+                  tint={theme.accent}
+                />
+              </View>
+              {flow.spent > 0 && flow.received > 0 ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  {flow.received >= flow.spent
+                    ? `${formatAmount(flow.received - flow.spent)} left over`
+                    : `${formatAmount(flow.spent - flow.received)} more out than in`}
+                </ThemedText>
+              ) : null}
+              {flow.unclear > 0 ? (
+                <ThemedText type="small" themeColor="textMuted">
+                  {formatAmount(flow.unclear)} more was written down without saying whether it
+                  went out or came in, so it is in neither figure.
+                </ThemedText>
+              ) : null}
+            </View>
+          ) : null}
+
           {spend.length > 0 ? (
             <View style={styles.section}>
               <View style={styles.sectionHeader}>
                 <ThemedText style={styles.sectionLabel} themeColor="textMuted">
-                  Spending
+                  Spending by category
                 </ThemedText>
                 <ThemedText type="smallBold">{formatAmount(spentTotal)}</ThemedText>
               </View>
@@ -209,11 +259,39 @@ export default function InsightsScreen() {
 function Tile({ label, value }: { label: string; value: string }) {
   const theme = useTheme();
   return (
-    <View style={[styles.tile, { backgroundColor: theme.backgroundElement }]}>
+    <View
+      style={[styles.tile, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
       <ThemedText style={styles.tileValue}>{value}</ThemedText>
       <ThemedText type="small" themeColor="textMuted">
         {label}
       </ThemedText>
+    </View>
+  );
+}
+
+/** The arrow repeats the label, so the tint never carries the direction alone. */
+function FlowTile({
+  label,
+  value,
+  icon,
+  tint,
+}: {
+  label: string;
+  value: string;
+  icon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
+  tint: string;
+}) {
+  const theme = useTheme();
+  return (
+    <View
+      style={[styles.tile, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+      <View style={styles.flowLabel}>
+        <MaterialCommunityIcons name={icon} size={14} color={tint} />
+        <ThemedText type="small" themeColor="textMuted">
+          {label}
+        </ThemedText>
+      </View>
+      <ThemedText style={styles.tileValue}>{value}</ThemedText>
     </View>
   );
 }
@@ -230,16 +308,17 @@ const styles = StyleSheet.create({
   heading: Typography.title,
   periods: {
     flexDirection: 'row',
-    margin: Spacing.four,
+    gap: Spacing.two,
+    marginHorizontal: Spacing.four,
+    marginTop: Spacing.three,
     marginBottom: Spacing.two,
-    padding: Spacing.one,
-    borderRadius: Radius.small,
   },
   period: {
     flex: 1,
     alignItems: 'center',
     paddingVertical: Spacing.two,
-    borderRadius: Radius.small,
+    borderRadius: Radius.large,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   body: { flex: 1, justifyContent: 'center' },
   content: {
@@ -254,8 +333,11 @@ const styles = StyleSheet.create({
     gap: Spacing.one,
     padding: Spacing.three,
     borderRadius: Radius.medium,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   tileValue: Typography.title,
+  flowRow: { flexDirection: 'row', gap: Spacing.two },
+  flowLabel: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
   section: { gap: Spacing.three },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   sectionLabel: Typography.label,

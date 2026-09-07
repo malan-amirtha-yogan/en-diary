@@ -14,6 +14,7 @@ const PUSHED_ROUTES = [
   'day/[id]',
   'trash',
   'escalations',
+  'recover',
 ] as const;
 
 export default function AppTabs() {

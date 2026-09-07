@@ -18,6 +18,7 @@ import { createEntry, getEntryById, updateEntryText } from '@/db/repositories/en
 import { enqueue } from '@/services/processing/queue';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useProcessingWord } from '@/hooks/use-processing-words';
+import { reportLoadFailure } from '@/lib/load';
 import { useTheme } from '@/hooks/use-theme';
 import { countWords, formatShortDate, toLocalDate } from '@/lib/date';
 import type { ProcessingStatus } from '@/constants/categories';
@@ -64,7 +65,7 @@ export default function WriteScreen() {
       if (entryId.current === null) return;
       const entry = await getEntryById(entryId.current);
       if (active && entry) setProcessing(entry.processingStatus);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('write', error));
 
     return () => {
       active = false;
@@ -87,7 +88,7 @@ export default function WriteScreen() {
         }
       }
       if (active) setReady(true);
-    })();
+    })().catch((error: unknown) => reportLoadFailure('write', error));
 
     return () => {
       active = false;

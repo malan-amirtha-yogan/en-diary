@@ -1,4 +1,10 @@
-import type { Category, EntityType, Period, TimeGranularity } from '@/constants/categories';
+import type {
+  AmountDirection,
+  Category,
+  EntityType,
+  Period,
+  TimeGranularity,
+} from '@/constants/categories';
 import type { LocalDate } from '@/lib/date';
 
 /**
@@ -12,6 +18,8 @@ export type ExtractedEvent = {
   entityName: string | null;
   entityType: EntityType | null;
   amount: number | null;
+  /** Null when the entry did not make the direction clear. Never guessed. */
+  amountDirection: AmountDirection | null;
   currency: string | null;
   eventDate: LocalDate;
   timeValue: string | null;
