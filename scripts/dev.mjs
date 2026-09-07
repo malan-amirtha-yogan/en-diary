@@ -79,19 +79,142 @@ if (state === 'ready') {
 // Windows, which node refuses to spawn without a shell, and spawning through
 // a shell with arguments is deprecated - this avoids both.
 const expoCli = path.join(root, 'node_modules', 'expo', 'bin', 'cli');
-const metro = spawn(process.execPath, [expoCli, 'start', ...process.argv.slice(2)], {
-  cwd: root,
-  stdio: 'inherit',
-});
+
+/**
+ * The gateway is tunnelled by hand because Expo tunnels Metro and nothing
+ * else. It forwards 8081, so the phone loads the JS over the tunnel and then
+ * cannot reach 8000 at all, and Summarize fails with the app looking fine.
+ *
+ * The agent Expo already started is asked to open a second tunnel rather than
+ * a second agent being run: the bundled ngrok is v2, its credential only binds
+ * *.exp.direct, and a separate agent on the same token is a separate session.
+ * `hostname` and not `domain` for the same reason - that is the v2 spelling,
+ * and v3's key is silently ignored, handing back a random name the ACL then
+ * refuses.
+ */
+const NGROK_API = 'http://127.0.0.1:4040/api/tunnels';
+
+async function readTunnels() {
+  try {
+    const response = await fetch(NGROK_API, { signal: AbortSignal.timeout(2000) });
+    if (!response.ok) return null;
+    const body = await response.json();
+    return Array.isArray(body.tunnels) ? body.tunnels : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The prefix changes every tunnel session, so it is read and never stored. */
+function prefixOf(tunnels) {
+  for (const tunnel of tunnels) {
+    const match = /^https:\/\/([a-z0-9]+)-anonymous-8081\.exp\.direct$/.exec(
+      tunnel.public_url ?? '',
+    );
+    if (match) return match[1];
+  }
+  return null;
+}
+
+async function tunnelTheGateway() {
+  // Metro's own tunnel has to exist first: it is what starts the agent this
+  // borrows, and on a cold start ngrok takes a few seconds to answer at all.
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const tunnels = await readTunnels();
+    const prefix = tunnels && prefixOf(tunnels);
+    if (prefix) {
+      const hostname = `${prefix}-anonymous-8000.exp.direct`;
+      if (tunnels.some((tunnel) => tunnel.public_url === `https://${hostname}`)) return hostname;
+      try {
+        const response = await fetch(NGROK_API, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: 'gateway8000',
+            proto: 'http',
+            addr: 'http://localhost:8000',
+            hostname,
+          }),
+          signal: AbortSignal.timeout(15000),
+        });
+        if (response.ok) return hostname;
+        const detail = await response.text();
+        console.log(`\x1b[33m[gateway]\x1b[0m tunnel refused: ${detail.slice(0, 200)}`);
+        return null;
+      } catch (error) {
+        console.log(`\x1b[33m[gateway]\x1b[0m tunnel request failed: ${String(error)}`);
+        return null;
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+  }
+  return null;
+}
+
+let metro = null;
+let stopping = false;
+let tunnelAttempts = 0;
+// Three, then LAN. ngrok's "remote gone away" is usually transient and usually
+// clears on the next try; what is not acceptable is one flaky third party
+// ending the whole session.
+const MAX_TUNNEL_ATTEMPTS = 3;
 
 const stop = () => {
+  stopping = true;
   if (gateway && !gateway.killed) gateway.kill();
-  if (!metro.killed) metro.kill();
+  if (metro && !metro.killed) metro.kill();
 };
 
-metro.on('exit', (code) => {
-  stop();
-  process.exit(code ?? 0);
-});
+function startMetro(args) {
+  const wantsTunnel = args.includes('--tunnel');
+  const startedAt = Date.now();
+  metro = spawn(process.execPath, [expoCli, 'start', ...args], { cwd: root, stdio: 'inherit' });
+
+  if (wantsTunnel) {
+    void tunnelTheGateway().then((hostname) => {
+      if (hostname) {
+        console.log(`\x1b[36m[gateway]\x1b[0m https://${hostname} - put this in Settings`);
+      } else if (!stopping) {
+        console.log(
+          '\x1b[33m[gateway]\x1b[0m no tunnel on 8000. The phone can load the app but not summarize.',
+        );
+      }
+    });
+  }
+
+  metro.on('exit', (code) => {
+    if (stopping) return;
+
+    // A tunnel that fails takes Expo down with it within seconds. Restarting
+    // Metro is safe there; a Metro that ran for a while and then exited is the
+    // user quitting, and restarting that would be a trap.
+    const diedFast = Date.now() - startedAt < 45_000;
+    if (wantsTunnel && code !== 0 && diedFast) {
+      tunnelAttempts += 1;
+      if (tunnelAttempts < MAX_TUNNEL_ATTEMPTS) {
+        console.log(
+          `\x1b[33m[tunnel]\x1b[0m failed. Retrying ${tunnelAttempts}/${MAX_TUNNEL_ATTEMPTS - 1}.`,
+        );
+        startMetro(args);
+        return;
+      }
+      console.log(
+        `\x1b[33m[tunnel]\x1b[0m gave up after ${MAX_TUNNEL_ATTEMPTS} tries. Starting on the LAN instead.`,
+      );
+      console.log(
+        `\x1b[33m[tunnel]\x1b[0m The phone must be on this Wi-Fi. Gateway: http://${lanAddress()}:8000`,
+      );
+      startMetro(args.filter((argument) => argument !== '--tunnel'));
+      return;
+    }
+
+    // The gateway is only killed once Metro is really finished, so a tunnel
+    // hiccup no longer takes the backend down with it.
+    stop();
+    process.exit(code ?? 0);
+  });
+}
+
+startMetro(process.argv.slice(2));
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
