@@ -92,14 +92,16 @@ async function insertImportedEvent(
 ): Promise<void> {
   await db.runAsync(
     `INSERT INTO events (entry_id, action, category, amount, amount_direction,
-                         currency, event_date, time_value, time_granularity,
-                         period, source_text, is_user_verified, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                         expense_category, currency, event_date, time_value,
+                         time_granularity, period, source_text, is_user_verified,
+                         created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     entryId,
     event.action,
     event.category,
     event.amount,
     event.amountDirection,
+    event.expenseCategory,
     event.currency,
     event.eventDate,
     event.timeValue,

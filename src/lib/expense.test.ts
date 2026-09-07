@@ -18,6 +18,7 @@ function event(
     category: 'finance',
     amount,
     amountDirection,
+    expenseCategory: null,
     currency: amount === null ? null : 'INR',
     eventDate: '2026-09-06',
     timeValue: null,
