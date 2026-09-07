@@ -16,6 +16,26 @@ export function fromLocalDate(date: LocalDate): Date {
   return parseISO(date);
 }
 
+/**
+ * A diary is about days that have happened.
+ *
+ * An entry dated in the future is a mistake every time - a mistyped year, a
+ * calendar scrolled too far - and it does not fail quietly: it sits at the top
+ * of Home and Timeline forever, breaks the streak by leaving a gap that
+ * cannot be filled, and lands in an Insights period that has not happened.
+ *
+ * `LocalDate` is `YYYY-MM-DD`, fixed width and zero padded, so comparing the
+ * strings is comparing the dates. No parsing, no timezone.
+ */
+export function isFutureDate(date: LocalDate, today: LocalDate = toLocalDate()): boolean {
+  return date > today;
+}
+
+/** For a date arriving from somewhere that cannot be trusted to check. */
+export function clampToToday(date: LocalDate, today: LocalDate = toLocalDate()): LocalDate {
+  return isFutureDate(date, today) ? today : date;
+}
+
 /** "Wednesday, 2 Sep" — the Home header. */
 export function formatLongDate(date: LocalDate): string {
   return format(fromLocalDate(date), 'EEEE, d MMM');

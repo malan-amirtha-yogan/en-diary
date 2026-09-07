@@ -36,6 +36,13 @@ type Props = {
    * facts and the grid has to show both at once.
    */
   selectedDate?: LocalDate | null;
+  /**
+   * The last day that can be chosen. Days after it are drawn faint and do not
+   * respond, because a diary is about days that have happened - and a day the
+   * grid will not let you pick has to look different from one it will, or the
+   * tap just seems broken.
+   */
+  maxDate?: LocalDate | null;
   onSelectDay: (date: LocalDate) => void;
   onLongPressDay?: (date: LocalDate) => void;
 };
@@ -51,6 +58,7 @@ export function MonthGrid({
   markedDates,
   categoryByDate,
   selectedDate = null,
+  maxDate = null,
   onSelectDay,
   onLongPressDay,
 }: Props) {
@@ -82,15 +90,23 @@ export function MonthGrid({
           // ring, so the two never collapse into one mark.
           const isSelected = selectedDate !== null && date === selectedDate;
           const filled = selectedDate !== null ? isSelected : isToday;
+          // A day already carrying an entry stays reachable whatever the
+          // limit says. An entry dated ahead of today should not exist, but
+          // one written before this rule - or restored from an import - does,
+          // and blocking its own day would hide it from the calendar for good.
+          // Choosing a future date is refused by the picker itself, so this
+          // exception opens a way in without opening a way to make more.
+          const blocked = maxDate !== null && date > maxDate && !markedDates.has(date);
 
           return (
             <Pressable
               key={date}
               onPress={() => onSelectDay(date)}
               onLongPress={onLongPressDay ? () => onLongPressDay(date) : undefined}
+              disabled={blocked}
               accessibilityRole="button"
-              accessibilityState={{ selected: isSelected }}
-              style={styles.cell}>
+              accessibilityState={{ selected: isSelected, disabled: blocked }}
+              style={[styles.cell, blocked && styles.blocked]}>
               <View
                 style={[
                   styles.dayCircle,
@@ -129,6 +145,9 @@ const styles = StyleSheet.create({
   weekday: { ...Typography.caption, flex: 1, textAlign: 'center' },
   grid: { flexDirection: 'row', flexWrap: 'wrap' },
   cell: { width: `${100 / 7}%`, alignItems: 'center', paddingVertical: Spacing.one, gap: 2 },
+  // Faint rather than hidden: the month keeps its shape, and the days that
+  // cannot be chosen say so instead of swallowing the tap.
+  blocked: { opacity: 0.35 },
   dayCircle: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   dayNumber: Typography.caption,
   dot: { width: 5, height: 5, borderRadius: 2.5, backgroundColor: 'transparent' },

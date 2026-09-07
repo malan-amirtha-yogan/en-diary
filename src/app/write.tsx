@@ -27,7 +27,13 @@ import { useProcessingTick } from '@/hooks/use-processing';
 import { useProcessingWord } from '@/hooks/use-processing-words';
 import { reportLoadFailure } from '@/lib/load';
 import { useTheme } from '@/hooks/use-theme';
-import { countWords, formatShortDate, toLocalDate } from '@/lib/date';
+import {
+  clampToToday,
+  countWords,
+  formatShortDate,
+  isFutureDate,
+  toLocalDate,
+} from '@/lib/date';
 import type { ProcessingStatus } from '@/constants/categories';
 
 const AUTOSAVE_DELAY_MS = 2000;
@@ -47,8 +53,11 @@ export default function WriteScreen() {
   const params = useLocalSearchParams<{ id?: string; date?: string }>();
 
   const [text, setText] = useState('');
-  // A date param comes from long-pressing a day in the calendar.
-  const [entryDate, setEntryDate] = useState(params.date ?? toLocalDate());
+  // A date param comes from long-pressing a day in the calendar. Clamped
+  // because it arrives as a string in a URL: the calendar refuses future days
+  // already, and this is the screen that owns the entry's date, so it does not
+  // take that on trust from whoever navigated here.
+  const [entryDate, setEntryDate] = useState(() => clampToToday(params.date ?? toLocalDate()));
   const [saveState, setSaveState] = useState<SaveState>('clean');
   const [processing, setProcessing] = useState<ProcessingStatus>('idle');
   const [ready, setReady] = useState(false);
@@ -143,7 +152,9 @@ export default function WriteScreen() {
    */
   const onChooseDate = (next: string) => {
     setPickingDate(false);
-    if (next === latestDate.current) return;
+    // The sheet will not offer a future day, so this is the last line rather
+    // than the first: it keeps the rule true no matter who calls it.
+    if (isFutureDate(next) || next === latestDate.current) return;
 
     latestDate.current = next;
     setEntryDate(next);
