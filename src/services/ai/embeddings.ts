@@ -50,6 +50,7 @@ export async function backfillEmbeddings(): Promise<number> {
 
     const result = await embedTexts(pending.map((entry) => entry.text.trim() || ' '));
 
+    let savedThisBatch = 0;
     for (let index = 0; index < pending.length; index += 1) {
       const vector = result.vectors[index];
       if (!vector || vector.length === 0) continue;
@@ -59,11 +60,18 @@ export async function backfillEmbeddings(): Promise<number> {
         model: result.model,
         dimensions: result.dimensions,
       });
-      embedded += 1;
+      savedThisBatch += 1;
     }
+    embedded += savedThisBatch;
 
-    // A batch that saved nothing would loop forever on the same rows.
-    if (embedded === 0) break;
+    // This batch, not the running total. The guard used `embedded`, which only
+    // ever grows: once any batch had saved a vector, every later batch counted
+    // as progress. A full batch that saved none - a gateway answering with
+    // fewer vectors than it was sent, which is not an error it throws for -
+    // then fetched the same rows and sent them again, forever, with Sync
+    // awaiting it and the button stuck on "Syncing".
+    if (savedThisBatch === 0) break;
+    // A short batch is the last one there is.
     if (pending.length < BATCH) break;
   }
 

@@ -193,10 +193,14 @@ export async function listDeletedEntries(): Promise<Entry[]> {
  * `processing_status` at `ready` would claim a structure that no longer
  * exists. It goes back to `idle` and a Summarize rebuilds it. The title and
  * summary live on this row, survived the delete, and are kept.
+ *
+ * Returns whether a row actually moved. The guard on `status = 'deleted'`
+ * means a stale id updates nothing, and the caller was reporting success
+ * either way - so Trash showed the entry as restored when it had not been.
  */
-export async function restoreEntry(id: number): Promise<void> {
+export async function restoreEntry(id: number): Promise<boolean> {
   const db = await getDatabase();
-  await db.runAsync(
+  const result = await db.runAsync(
     `UPDATE entries
      SET status = 'saved',
          processing_status = 'idle',
@@ -207,6 +211,7 @@ export async function restoreEntry(id: number): Promise<void> {
     new Date().toISOString(),
     id,
   );
+  return result.changes > 0;
 }
 
 /**
@@ -230,13 +235,27 @@ export async function purgeDeletedEntries(): Promise<number> {
  * Every entry's identity as the importer sees it: the day plus the text. Two
  * databases share no ids - the file's ids belong to the database it came from
  * - so this is what says "I already have this one".
+ *
+ * Split by whether the entry is in the trash. Both still count as present, so
+ * neither is imported again - re-adding an entry the user deliberately deleted
+ * would be the import undoing a decision. But they are not the same thing to
+ * say: one is "already here", and the other is "here, in the trash", which is
+ * the difference between an import that did nothing and an import that did
+ * nothing YOU CAN SEE. Reported as one number, the recovery case read as
+ * everything being fine while the screen stayed empty.
  */
-export async function listEntryKeys(): Promise<Set<string>> {
+export async function listEntryKeys(): Promise<{ live: Set<string>; deleted: Set<string> }> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<{ entry_date: string; raw_text: string }>(
-    'SELECT entry_date, raw_text FROM entries',
+  const rows = await db.getAllAsync<{ entry_date: string; raw_text: string; status: string }>(
+    'SELECT entry_date, raw_text, status FROM entries',
   );
-  return new Set(rows.map((row) => `${row.entry_date} ${row.raw_text.trim()}`));
+  const live = new Set<string>();
+  const deleted = new Set<string>();
+  for (const row of rows) {
+    const key = `${row.entry_date} ${row.raw_text.trim()}`;
+    (row.status === 'deleted' ? deleted : live).add(key);
+  }
+  return { live, deleted };
 }
 
 /**
@@ -293,6 +312,22 @@ export async function listEntriesInRange(
     endDate,
   );
   return rows.map(toEntry);
+}
+
+/**
+ * The oldest day the diary has anything on, or null when it has nothing.
+ *
+ * "The whole diary" was a range starting at a hard-coded constant, which is
+ * only the earliest date that exists until it isn't: the editor can date an
+ * entry into any past month and an import carries whatever days the file
+ * holds. Asked of the table, this cannot drift.
+ */
+export async function earliestEntryDate(): Promise<LocalDate | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ earliest: string | null }>(
+    `SELECT MIN(entry_date) AS earliest FROM entries WHERE status != 'deleted'`,
+  );
+  return row?.earliest ?? null;
 }
 
 /** Every distinct day that still has an entry, newest first. Feeds the streak. */

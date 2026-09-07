@@ -58,16 +58,26 @@ export async function resolveEntity(
     entityId = byCanonical.entity_id;
     await db.runAsync('UPDATE entities SET last_seen_at = ? WHERE id = ?', seenAt, entityId);
   } else {
-    const inserted = await db.runAsync(
+    // ON CONFLICT, because the look-up above and this insert are two awaits
+    // with a gap between them. Two events in one entry naming the same new
+    // person - "Amma made dinner", "gave Amma 500" - both found nothing and
+    // both inserted, and the second hit UNIQUE (canonical_name, type) and
+    // took the whole entry down to 'failed' with a constraint error. Reading
+    // the id back rather than trusting lastInsertRowId: on the conflict
+    // branch no row is inserted, so that would be the wrong row or none.
+    const inserted = await db.getFirstAsync<{ id: number }>(
       `INSERT INTO entities (name, canonical_name, type, first_seen_at, last_seen_at)
-       VALUES (?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (canonical_name, type) DO UPDATE SET last_seen_at = excluded.last_seen_at
+       RETURNING id`,
       surface,
       canonical,
       type,
       seenAt,
       seenAt,
     );
-    entityId = inserted.lastInsertRowId;
+    if (!inserted) return null;
+    entityId = inserted.id;
   }
 
   await db.runAsync(
