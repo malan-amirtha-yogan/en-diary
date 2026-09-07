@@ -30,8 +30,14 @@ type Props = {
    * earned.
    */
   categoryByDate?: ReadonlyMap<LocalDate, Category>;
+  /**
+   * The day the grid is being used to choose, filled in accent. Distinct from
+   * today, which is only ringed: when picking a date those are two different
+   * facts and the grid has to show both at once.
+   */
+  selectedDate?: LocalDate | null;
   onSelectDay: (date: LocalDate) => void;
-  onLongPressDay: (date: LocalDate) => void;
+  onLongPressDay?: (date: LocalDate) => void;
 };
 
 /**
@@ -44,6 +50,7 @@ export function MonthGrid({
   anchor,
   markedDates,
   categoryByDate,
+  selectedDate = null,
   onSelectDay,
   onLongPressDay,
 }: Props) {
@@ -71,21 +78,30 @@ export function MonthGrid({
           const date = toLocalDate(day);
           const inMonth = isSameMonth(day, anchor);
           const isToday = isSameDay(day, today);
+          // When a selection is in play it owns the fill and today keeps a
+          // ring, so the two never collapse into one mark.
+          const isSelected = selectedDate !== null && date === selectedDate;
+          const filled = selectedDate !== null ? isSelected : isToday;
 
           return (
             <Pressable
               key={date}
               onPress={() => onSelectDay(date)}
-              onLongPress={() => onLongPressDay(date)}
+              onLongPress={onLongPressDay ? () => onLongPressDay(date) : undefined}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isSelected }}
               style={styles.cell}>
               <View
                 style={[
                   styles.dayCircle,
-                  isToday && { backgroundColor: theme.accent },
+                  filled && { backgroundColor: theme.accent },
+                  selectedDate !== null && isToday && !isSelected
+                    ? { borderWidth: 1, borderColor: theme.accent }
+                    : null,
                 ]}>
                 <ThemedText
                   style={styles.dayNumber}
-                  themeColor={isToday ? 'accentText' : inMonth ? 'text' : 'textMuted'}>
+                  themeColor={filled ? 'accentText' : inMonth ? 'text' : 'textMuted'}>
                   {day.getDate()}
                 </ThemedText>
               </View>

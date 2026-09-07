@@ -66,6 +66,44 @@ export async function createEntry(input: {
   return created;
 }
 
+/**
+ * Moves an entry to another day.
+ *
+ * The entry's own date is the easy half. The events are the reason this is a
+ * repository function rather than one UPDATE: an event with no date of its
+ * own is stamped with the entry's date by the gateway, so those events must
+ * follow the entry or the calendar shows the writing on one day and what
+ * happened on another.
+ *
+ * Only the events that match the old date move. An event dated differently
+ * was dated that way because the writer said so - "last Sunday", "on the
+ * 14th" - and dragging it along would overwrite something they wrote.
+ */
+export async function updateEntryDate(id: number, entryDate: LocalDate): Promise<void> {
+  const db = await getDatabase();
+  const current = await db.getFirstAsync<{ entry_date: string }>(
+    'SELECT entry_date FROM entries WHERE id = ?',
+    id,
+  );
+  if (!current || current.entry_date === entryDate) return;
+
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'UPDATE entries SET entry_date = ?, updated_at = ? WHERE id = ?',
+      entryDate,
+      now,
+      id,
+    );
+    await db.runAsync(
+      'UPDATE events SET event_date = ? WHERE entry_id = ? AND event_date = ?',
+      entryDate,
+      id,
+      current.entry_date,
+    );
+  });
+}
+
 export async function updateEntryText(id: number, rawText: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
