@@ -1,10 +1,11 @@
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRouter } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { entryHeadline, formatDayMonth } from '@/lib/date';
+import { formatDayMonth } from '@/lib/date';
 import type { AnswerSource } from '@/types/answer';
 
 type Props = { sources: AnswerSource[] };
@@ -12,6 +13,11 @@ type Props = { sources: AnswerSource[] };
 /**
  * No answer without provenance. Each chip opens the entry the claim came
  * from, so nothing the app says has to be taken on trust.
+ *
+ * The date only. These used to carry a snippet of the entry too, which meant
+ * a one-line answer arrived under a paragraph of the writing it came from -
+ * text the asker had written themselves and could open in one tap. The link
+ * is the provenance; repeating the entry is not.
  */
 export function SourceChips({ sources }: Props) {
   const theme = useTheme();
@@ -34,11 +40,9 @@ export function SourceChips({ sources }: Props) {
               backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
             },
           ]}>
+          <MaterialCommunityIcons name="text-box-outline" size={13} color={theme.textMuted} />
           <ThemedText type="small" themeColor="textSecondary">
             {formatDayMonth(source.entryDate)}
-          </ThemedText>
-          <ThemedText type="small" numberOfLines={1} style={styles.label}>
-            {entryHeadline(source.snippet ?? '', source.title)}
           </ThemedText>
         </Pressable>
       ))}

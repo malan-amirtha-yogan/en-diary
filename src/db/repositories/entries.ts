@@ -302,6 +302,36 @@ export async function incrementProcessingAttempts(id: number): Promise<number> {
   return row?.processing_attempts ?? 0;
 }
 
+/**
+ * Everything that has never produced a summary, oldest first.
+ *
+ * `ready` is the only status that means the work is done; `idle` is an entry
+ * that was written and never summarized, and `failed` is one whose single
+ * attempt did not land. Both are things Sync exists to catch up, and until
+ * they do they are invisible to Insights, to semantic search and to any
+ * question that leans on events - so a diary can look empty of patterns
+ * while being full of writing.
+ */
+export async function listUnsummarizedEntries(): Promise<Entry[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EntryRow>(
+    `SELECT ${SELECT_COLUMNS} FROM entries
+     WHERE status != 'deleted' AND processing_status IN ('idle', 'failed')
+     ORDER BY created_at ASC`,
+  );
+  return rows.map(toEntry);
+}
+
+/** How many entries Sync would have work to do on. */
+export async function countUnsummarizedEntries(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM entries
+     WHERE status != 'deleted' AND processing_status IN ('idle', 'failed')`,
+  );
+  return row?.total ?? 0;
+}
+
 /** Oldest first: the queue is serial and should drain in the order asked. */
 export async function listQueuedEntries(): Promise<Entry[]> {
   const db = await getDatabase();
