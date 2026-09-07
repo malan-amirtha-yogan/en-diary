@@ -7,7 +7,13 @@ import { MonthGrid } from '@/components/calendar/month-grid';
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
-import { formatShortDate, fromLocalDate, toLocalDate, type LocalDate } from '@/lib/date';
+import {
+  formatShortDate,
+  fromLocalDate,
+  isFutureDate,
+  toLocalDate,
+  type LocalDate,
+} from '@/lib/date';
 
 type Props = {
   visible: boolean;
@@ -46,6 +52,16 @@ export function DatePickerSheet({
   const today = toLocalDate();
   const yesterday = toLocalDate(subDays(fromLocalDate(today), 1));
 
+  // Today is the last day there is. Paging past this month would show a grid
+  // with nothing selectable in it, so the arrow stops here.
+  const atLastMonth = format(anchor, 'yyyy-MM') >= today.slice(0, 7);
+
+  /** The grid disables future days, so this only guards the programmatic path. */
+  const choose = (date: LocalDate) => {
+    if (isFutureDate(date, today)) return;
+    onChoose(date);
+  };
+
   return (
     <Modal
       visible={visible}
@@ -80,7 +96,7 @@ export function DatePickerSheet({
               return (
                 <Pressable
                   key={option.label}
-                  onPress={() => onChoose(option.date)}
+                  onPress={() => choose(option.date)}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   style={({ pressed }) => [
@@ -109,9 +125,16 @@ export function DatePickerSheet({
             <ThemedText type="smallBold">{format(anchor, 'MMMM yyyy')}</ThemedText>
             <Pressable
               onPress={() => setAnchor(addMonths(anchor, 1))}
+              disabled={atLastMonth}
               hitSlop={10}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: atLastMonth }}
               accessibilityLabel="Next month">
-              <MaterialCommunityIcons name="chevron-right" size={24} color={theme.textSecondary} />
+              <MaterialCommunityIcons
+                name="chevron-right"
+                size={24}
+                color={atLastMonth ? theme.border : theme.textSecondary}
+              />
             </Pressable>
           </View>
 
@@ -119,11 +142,13 @@ export function DatePickerSheet({
             anchor={anchor}
             markedDates={markedDates}
             selectedDate={value}
-            onSelectDay={onChoose}
+            maxDate={today}
+            onSelectDay={choose}
           />
 
           <ThemedText type="small" themeColor="textMuted" style={styles.note}>
             Currently {formatShortDate(value)}. A dot marks a day you have already written on.
+            Days after today cannot be chosen.
           </ThemedText>
         </Pressable>
       </Pressable>
