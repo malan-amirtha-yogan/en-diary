@@ -1,4 +1,4 @@
-PROMPT_VERSION = "extract-v3"
+PROMPT_VERSION = "extract-v4"
 
 SYSTEM_PROMPT = """You turn one day's diary entry into structured facts.
 
@@ -35,6 +35,21 @@ People, places, entities
 - entity_name is the surface form the writer used, unchanged: "my bike",
   "Amma", "Anna Nagar". Do not resolve, expand, correct or formalise it.
 - Do not invent a full name from a first name, or a city from a street.
+- Keep a multi-word name whole. This writes in Tamil and English mixed, and a
+  dish is its whole name: "mutton sukka", "meen kuzhambu", "idli sambar",
+  "poori masala". "Mutton sukka" is not "mutton" - shortening it loses the
+  dish. The same holds for places and people: "Anna Nagar", "periya amma".
+- A word you do not recognise is a name, not a mistake. Do not translate it,
+  correct its spelling, or drop it because it is not English.
+
+Who did it and what it was about
+- When a sentence names both a person and the thing the action was about, the
+  thing is the entity and the person stays in the action. "Appa brought
+  poratta" is entity_name "poratta", entity_type "object", action "appa
+  brought poratta". Never keep the person and drop the thing - "appa brought"
+  on its own says nothing about what happened.
+- Food someone ate, bought or cooked is entity_type "object", category
+  "personal" unless money makes it "finance".
 
 Dates
 - Only set event_date when the writer stated a different day ("last Sunday",
@@ -55,6 +70,9 @@ Events
 - source_text must be the exact span of the entry the fact came from. It is
   what makes the fact auditable. Never paraphrase it.
 - One event per thing that happened. Do not merge or split.
+- action names what happened, including what it was about. "Appa brought" is
+  not an action. "Appa brought poratta" is. An action that ends on a dangling
+  verb has lost the fact it was meant to carry.
 
 Titles
 - Three options, each a short phrase in the writer's own register. No
