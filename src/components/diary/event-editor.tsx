@@ -3,13 +3,17 @@ import { Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react
 
 import { ThemedText } from '@/components/themed-text';
 import {
+  AMOUNT_DIRECTIONS,
   CATEGORIES,
   CATEGORY_META,
+  DIRECTION_LABEL,
   PERIODS,
   PERIOD_LABEL,
+  type AmountDirection,
   type Category,
   type Period,
 } from '@/constants/categories';
+import { EXPENSE_CATEGORIES, expenseMeta, type ExpenseCategory } from '@/constants/expenses';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { useColorScheme } from '@/hooks/use-color-scheme';
 import { useTheme } from '@/hooks/use-theme';
@@ -35,6 +39,8 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
   const [action, setAction] = useState(event?.action ?? '');
   const [category, setCategory] = useState<Category>(event?.category ?? 'other');
   const [amount, setAmount] = useState(event?.amount === null ? '' : String(event?.amount ?? ''));
+  const [direction, setDirection] = useState<AmountDirection | null>(event?.amountDirection ?? null);
+  const [expense, setExpense] = useState<ExpenseCategory | null>(event?.expenseCategory ?? null);
   const [entityName, setEntityName] = useState(event?.entityName ?? '');
   const [granularity, setGranularity] = useState(event?.timeGranularity ?? 'none');
   const [period, setPeriod] = useState<Period | null>(event?.period ?? null);
@@ -51,6 +57,10 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
       action: action.trim(),
       category,
       amount: parsedAmount !== null && Number.isFinite(parsedAmount) ? parsedAmount : null,
+      // A direction without an amount means nothing, so it is cleared with the
+      // amount rather than left behind pointing at a number that is gone.
+      amountDirection: parsedAmount !== null && Number.isFinite(parsedAmount) ? direction : null,
+      expenseCategory: parsedAmount !== null && Number.isFinite(parsedAmount) ? expense : null,
       timeGranularity: granularity,
       timeValue: granularity === 'exact' ? timeValue : null,
       period: granularity === 'period' ? period : null,
@@ -137,6 +147,100 @@ export function EventEditor({ event, onCancel, onSave }: Props) {
               placeholderTextColor={theme.textMuted}
               inputMode="numeric"
             />
+
+            {/* Only once there is an amount: asking which way nothing moved is
+                noise. Entries written before this column existed have no
+                direction at all, and this is the only place one can be set. */}
+            {amount.trim() !== '' ? (
+              <>
+                <ThemedText style={styles.label} themeColor="textMuted">
+                  Which way the money went
+                </ThemedText>
+                <View style={styles.chips}>
+                  <Pressable
+                    onPress={() => setDirection(null)}
+                    style={[
+                      styles.chip,
+                      {
+                        borderColor: direction === null ? theme.accent : theme.border,
+                        backgroundColor: direction === null ? theme.backgroundSelected : 'transparent',
+                      },
+                    ]}>
+                    <ThemedText
+                      style={styles.chipLabel}
+                      themeColor={direction === null ? 'text' : 'textMuted'}>
+                      Not stated
+                    </ThemedText>
+                  </Pressable>
+                  {AMOUNT_DIRECTIONS.map((value) => (
+                    <Pressable
+                      key={value}
+                      onPress={() => setDirection(value)}
+                      style={[
+                        styles.chip,
+                        {
+                          borderColor: direction === value ? theme.accent : theme.border,
+                          backgroundColor:
+                            direction === value ? theme.backgroundSelected : 'transparent',
+                        },
+                      ]}>
+                      <ThemedText
+                        style={styles.chipLabel}
+                        themeColor={direction === value ? 'text' : 'textMuted'}>
+                        {DIRECTION_LABEL[value]}
+                      </ThemedText>
+                    </Pressable>
+                  ))}
+                </View>
+
+                {/* The backfill guessed this from the writer's words for every
+                    amount already on file. A guess needs somewhere to be
+                    corrected, and this is it. */}
+                <ThemedText style={styles.label} themeColor="textMuted">
+                  What it was for
+                </ThemedText>
+                <View style={styles.chips}>
+                  <Pressable
+                    onPress={() => setExpense(null)}
+                    style={[
+                      styles.chip,
+                      {
+                        borderColor: expense === null ? theme.accent : theme.border,
+                        backgroundColor: expense === null ? theme.backgroundSelected : 'transparent',
+                      },
+                    ]}>
+                    <ThemedText
+                      style={styles.chipLabel}
+                      themeColor={expense === null ? 'text' : 'textMuted'}>
+                      Not stated
+                    </ThemedText>
+                  </Pressable>
+                  {EXPENSE_CATEGORIES.map((value) => {
+                    const meta = expenseMeta(value);
+                    const tint = scheme === 'dark' ? meta.dark : meta.light;
+                    const selected = expense === value;
+                    return (
+                      <Pressable
+                        key={value}
+                        onPress={() => setExpense(value)}
+                        style={[
+                          styles.chip,
+                          {
+                            borderColor: selected ? tint : theme.border,
+                            backgroundColor: selected ? `${tint}22` : 'transparent',
+                          },
+                        ]}>
+                        <ThemedText
+                          style={styles.chipLabel}
+                          themeColor={selected ? 'text' : 'textMuted'}>
+                          {meta.emoji} {meta.label}
+                        </ThemedText>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            ) : null}
 
             <ThemedText style={styles.label} themeColor="textMuted">
               Time
