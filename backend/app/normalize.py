@@ -83,7 +83,11 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
         # itself is still only set when a number was actually written.
         currency=CURRENCY if amount is not None else None,
         # No date written means the entry's own date, which the user did write.
-        event_date=_text(event.event_date) or entry_date,
+        # `_date` and not `_text`: the model returns "12th" or "today" often
+        # enough, and that string went into the column Insights filters every
+        # range on. An event dated "12th" is in no range at all, so it stopped
+        # being counted anywhere rather than being counted on the wrong day.
+        event_date=_date(event.event_date) or entry_date,
         time_value=time_value,
         time_granularity=granularity,
         period=period,  # type: ignore[arg-type]
