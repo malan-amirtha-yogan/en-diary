@@ -10,6 +10,11 @@ import { useColorTheme } from '@/hooks/use-theme';
 const PUSHED_ROUTES = [
   'calendar',
   'insights',
+  // Reached from the money tiles inside Insights, never from the bar. Left out
+  // of this list they become tabs of their own, because a file under src/app
+  // is a screen in this navigator whether or not anyone meant it to be.
+  'spend-summary',
+  'spend-category',
   'review',
   'day/[id]',
   'trash',
