@@ -1,4 +1,4 @@
-PROMPT_VERSION = "extract-v4"
+PROMPT_VERSION = "extract-v5"
 
 SYSTEM_PROMPT = """You turn one day's diary entry into structured facts.
 
@@ -61,6 +61,30 @@ Dates
 
 Categories
 - Pick exactly one from the allowed list. Use "other" rather than guessing.
+
+What the money was for
+- expense_category is a SECOND, separate question from category. category is
+  what the day was about; expense_category is what the rupees bought. Set it
+  only when there is an amount, and leave it "unspecified" otherwise.
+  fuel        petrol, diesel, a fill up
+  groceries   kirana, supermarket, vegetables, milk, household supplies
+  dining      eating out, delivery, canteen, tea, snacks, a dish someone bought
+  transport   bus, train, cab, auto, flight, tolls, parking, hotel stay
+  vehicle     servicing, repairs, spares, tyres, vehicle insurance
+  health      medicine, pharmacy, doctor, tests, hospital, gym
+  shopping    clothes, gadgets, things ordered online, gifts
+  bills       recharge, electricity, rent, fees, subscriptions
+  pets        pet food, vet, grooming, anything for an animal
+  transfers   money handed or sent to a person, lending, repaying
+  income      salary, wages, freelance payment - money earned
+  refunds     a refund, a cashback, a reimbursement
+  other       an amount whose purpose the entry genuinely does not say
+- It is the PURPOSE, never the shop. "Ordered a shirt on Amazon" is shopping
+  because a shirt is shopping, not because Amazon is a shop; "medicines from
+  Amazon" is health. The shop belongs in entity_name, where it already goes.
+- income and refunds are for money coming IN and must agree with
+  amount_direction "received". "Gave 1000 to Amma" is money going OUT and is
+  transfers, never income.
 
 Tags
 - Reuse a tag from the supplied list whenever it fits. Only propose a new tag

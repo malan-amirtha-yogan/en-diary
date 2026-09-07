@@ -173,3 +173,26 @@ describe('entryKey', () => {
     expect(entryKey('2026-09-06', 'Same')).not.toBe(entryKey('2026-09-07', 'Same'));
   });
 });
+
+describe('expense category', () => {
+  it('keeps a purpose the export recorded and drops one it does not know', () => {
+    const plan = parseImport({
+      app: 'En Diary',
+      raw: true,
+      entries: [
+        { id: 1, entry_date: '2026-09-06', raw_text: 'x', created_at: 'c', updated_at: 'u' },
+      ],
+      events: [
+        { entry_id: 1, action: 'a', source_text: 's', amount: 450, expense_category: 'fuel' },
+        { entry_id: 1, action: 'b', source_text: 's', amount: 60, expense_category: 'nonsense' },
+        { entry_id: 1, action: 'c', source_text: 's', amount: 20 },
+        { entry_id: 1, action: 'd', source_text: 's', amount: null, expense_category: 'fuel' },
+      ],
+    });
+    expect(plan.events[0].expenseCategory).toBe('fuel');
+    expect(plan.events[1].expenseCategory).toBeNull();
+    expect(plan.events[2].expenseCategory).toBeNull();
+    // A purpose with no amount is not spending, so it is not carried either.
+    expect(plan.events[3].expenseCategory).toBeNull();
+  });
+});

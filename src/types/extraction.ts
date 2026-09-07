@@ -6,6 +6,7 @@ import type {
   TimeGranularity,
 } from '@/constants/categories';
 import type { LocalDate } from '@/lib/date';
+import type { ExpenseCategory } from '@/constants/expenses';
 
 /**
  * Mirrors the gateway's ProcessEntryResponse. Every optional field is a real
@@ -20,6 +21,8 @@ export type ExtractedEvent = {
   amount: number | null;
   /** Null when the entry did not make the direction clear. Never guessed. */
   amountDirection: AmountDirection | null;
+  /** What the money was for, as opposed to what the day was about. */
+  expenseCategory: ExpenseCategory | null;
   currency: string | null;
   eventDate: LocalDate;
   timeValue: string | null;

@@ -1,6 +1,5 @@
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import { useRouter } from 'expo-router';
-import { endOfMonth, endOfYear, startOfMonth, startOfYear, subMonths } from 'date-fns';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -25,24 +24,8 @@ import {
 } from '@/db/repositories/insights';
 import { useTheme } from '@/hooks/use-theme';
 import { formatAmount, toLocalDate } from '@/lib/date';
+import { APP_START, PERIOD_LABEL, rangeFor, type Period } from '@/lib/period';
 import { reportLoadFailure } from '@/lib/load';
-
-type Period = 'month' | 'previous' | 'year';
-
-const PERIOD_LABEL: Record<Period, string> = {
-  month: 'This month',
-  previous: 'Last month',
-  year: 'This year',
-};
-
-function rangeFor(period: Period) {
-  const now = new Date();
-  if (period === 'year') {
-    return { start: toLocalDate(startOfYear(now)), end: toLocalDate(endOfYear(now)) };
-  }
-  const month = period === 'previous' ? subMonths(now, 1) : now;
-  return { start: toLocalDate(startOfMonth(month)), end: toLocalDate(endOfMonth(month)) };
-}
 
 export default function InsightsScreen() {
   const theme = useTheme();
@@ -50,6 +33,7 @@ export default function InsightsScreen() {
 
   const [period, setPeriod] = useState<Period>('month');
   const [totals, setTotals] = useState<Totals | null>(null);
+  const [allTime, setAllTime] = useState<Totals | null>(null);
   const [categories, setCategories] = useState<CategoryCount[]>([]);
   const [spend, setSpend] = useState<CategorySpend[]>([]);
   const [entities, setEntities] = useState<EntityCount[]>([]);
@@ -57,13 +41,15 @@ export default function InsightsScreen() {
   const [flow, setFlow] = useState<MoneyFlow>({ spent: 0, received: 0, unclear: 0 });
 
   const range = useMemo(() => rangeFor(period), [period]);
+  const wholeDiary = useMemo(() => ({ start: APP_START, end: toLocalDate(new Date()) }), []);
 
   useEffect(() => {
     let active = true;
 
     (async () => {
-      const [counted, byCategory, spending, people, tagged, money] = await Promise.all([
+      const [counted, everything, byCategory, spending, people, tagged, money] = await Promise.all([
         countTotals(range),
+        countTotals(wholeDiary),
         countByCategory(range),
         spendByCategory(range),
         topEntities(range),
@@ -72,6 +58,7 @@ export default function InsightsScreen() {
       ]);
       if (!active) return;
       setTotals(counted);
+      setAllTime(everything);
       setCategories(byCategory);
       setSpend(spending);
       setEntities(people);
@@ -82,7 +69,7 @@ export default function InsightsScreen() {
     return () => {
       active = false;
     };
-  }, [range]);
+  }, [range, wholeDiary]);
 
   const spentTotal = spend.reduce((sum, row) => sum + row.total, 0);
   const empty = totals !== null && totals.entries === 0;
@@ -97,7 +84,7 @@ export default function InsightsScreen() {
       </View>
 
       <View style={styles.periods} accessibilityRole="radiogroup">
-        {(['month', 'previous', 'year'] as Period[]).map((option) => {
+        {(['month', 'previous'] as Period[]).map((option) => {
           const active = period === option;
           return (
             <Pressable
@@ -121,6 +108,14 @@ export default function InsightsScreen() {
         })}
       </View>
 
+      {/* Above the period split on purpose: these two count the whole diary,
+          not the chosen month, so putting them inside the scrolling body would
+          have them change when the toggle moves and they do not. */}
+      <View style={styles.tiles}>
+        <Tile label="Entries" value={`${allTime?.entries ?? 0}`} />
+        <Tile label="Days written" value={`${allTime?.days ?? 0}`} />
+      </View>
+
       {empty ? (
         <View style={styles.body}>
           <EmptyState
@@ -131,13 +126,6 @@ export default function InsightsScreen() {
         </View>
       ) : (
         <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.tiles}>
-            <Tile label="Entries" value={`${totals?.entries ?? 0}`} />
-            <Tile label="Days written" value={`${totals?.days ?? 0}`} />
-            <Tile label="Words" value={`${totals?.words ?? 0}`} />
-            <Tile label="Events" value={`${totals?.events ?? 0}`} />
-          </View>
-
           {/* Two figures, never one. A credited salary added into spending is
               the bug amount_direction exists to prevent. */}
           {flow.spent > 0 || flow.received > 0 || flow.unclear > 0 ? (
@@ -151,12 +139,24 @@ export default function InsightsScreen() {
                   value={formatAmount(flow.spent) ?? '0'}
                   icon="arrow-top-right"
                   tint={theme.danger}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/spend-summary',
+                      params: { direction: 'spent', period },
+                    })
+                  }
                 />
                 <FlowTile
                   label="Received"
                   value={formatAmount(flow.received) ?? '0'}
                   icon="arrow-bottom-left"
                   tint={theme.accent}
+                  onPress={() =>
+                    router.push({
+                      pathname: '/spend-summary',
+                      params: { direction: 'received', period },
+                    })
+                  }
                 />
               </View>
               {flow.spent > 0 && flow.received > 0 ? (
@@ -275,24 +275,36 @@ function FlowTile({
   value,
   icon,
   tint,
+  onPress,
 }: {
   label: string;
   value: string;
   icon: React.ComponentProps<typeof MaterialCommunityIcons>['name'];
   tint: string;
+  onPress: () => void;
 }) {
   const theme = useTheme();
   return (
-    <View
-      style={[styles.tile, { backgroundColor: theme.backgroundElement, borderColor: theme.border }]}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${value}, see the breakdown`}
+      style={({ pressed }) => [
+        styles.tile,
+        {
+          backgroundColor: pressed ? theme.backgroundSelected : theme.backgroundElement,
+          borderColor: theme.border,
+        },
+      ]}>
       <View style={styles.flowLabel}>
         <MaterialCommunityIcons name={icon} size={14} color={tint} />
         <ThemedText type="small" themeColor="textMuted">
           {label}
         </ThemedText>
+        <MaterialCommunityIcons name="chevron-right" size={16} color={theme.textMuted} />
       </View>
       <ThemedText style={styles.tileValue}>{value}</ThemedText>
-    </View>
+    </Pressable>
   );
 }
 
@@ -326,7 +338,12 @@ const styles = StyleSheet.create({
     paddingBottom: Spacing.six,
     gap: Spacing.five,
   },
-  tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.two },
+  tiles: {
+    flexDirection: 'row',
+    gap: Spacing.two,
+    marginHorizontal: Spacing.four,
+    marginBottom: Spacing.three,
+  },
   tile: {
     flexGrow: 1,
     flexBasis: '45%',
