@@ -34,6 +34,24 @@ EntityType = Literal[
     "animal",
 ]
 
+# What the money was for, as opposed to what the day was about. Mirrors
+# src/constants/expenses.ts; that file is the source of truth.
+ExpenseCategory = Literal[
+    "fuel",
+    "groceries",
+    "dining",
+    "transport",
+    "vehicle",
+    "health",
+    "shopping",
+    "bills",
+    "pets",
+    "transfers",
+    "income",
+    "refunds",
+    "other",
+]
+
 Period = Literal["morning", "afternoon", "evening", "night"]
 TimeGranularity = Literal["exact", "period", "none"]
 
@@ -66,6 +84,7 @@ class ModelEvent(BaseModel):
     entity_type: EntityType = "object"
     amount: float = NO_AMOUNT
     amount_direction: str = UNSPECIFIED
+    expense_category: str = UNSPECIFIED
     currency: str = UNSPECIFIED
     event_date: str = UNSPECIFIED
     time_value: str = UNSPECIFIED
@@ -92,6 +111,7 @@ class Event(BaseModel):
     entity_type: EntityType | None
     amount: float | None
     amount_direction: AmountDirection | None
+    expense_category: ExpenseCategory | None
     currency: str | None
     event_date: str | None
     time_value: str | None

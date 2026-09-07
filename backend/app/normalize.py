@@ -14,6 +14,22 @@ from app.schemas import (
 
 _PERIODS = {"morning", "afternoon", "evening", "night"}
 
+_EXPENSE_CATEGORIES = {
+    "fuel",
+    "groceries",
+    "dining",
+    "transport",
+    "vehicle",
+    "health",
+    "shopping",
+    "bills",
+    "pets",
+    "transfers",
+    "income",
+    "refunds",
+    "other",
+}
+
 _CATEGORIES = {
     "work",
     "family",
@@ -69,6 +85,14 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
     if amount is None or direction not in ("spent", "received"):
         direction = None
 
+    # What the money was for, on the same terms: only alongside an amount, and
+    # only a value the app knows. An unrecognised purpose becomes None rather
+    # than "other" - "other" is a claim that the entry said something and it
+    # did not fit, and the screen shows a null as Uncategorised anyway.
+    expense = (_text(event.expense_category) or "").lower()
+    if amount is None or expense not in _EXPENSE_CATEGORIES:
+        expense = None
+
     return Event(
         action=event.action.strip(),
         category=event.category,
@@ -76,6 +100,7 @@ def _event(event: ModelEvent, entry_date: str) -> Event:
         entity_type=event.entity_type if _text(event.entity_name) else None,
         amount=amount,
         amount_direction=direction,  # type: ignore[arg-type]
+        expense_category=expense,  # type: ignore[arg-type]
         # En Diary is single currency. Any amount the writer wrote is rupees,
         # however they wrote it - "1200", "Rs. 840", "200 rupees", with or
         # without a symbol. This is a fixed property of the app, not a value

@@ -1,4 +1,5 @@
-import type { Category } from '@/constants/categories';
+import type { AmountDirection, Category } from '@/constants/categories';
+import { FALLBACK_EXPENSE, type ExpenseCategory } from '@/constants/expenses';
 import { getDatabase } from '@/db/database';
 import type { LocalDate } from '@/lib/date';
 
@@ -199,6 +200,131 @@ export async function topTags(range: DateRange, limit = 10): Promise<TagCount[]>
     range.start,
     range.end,
     limit,
+  );
+  return rows;
+}
+
+export type ExpenseSlice = { expenseCategory: ExpenseCategory; total: number };
+
+/**
+ * What the money was for, one way at a time. Direction is a parameter rather
+ * than two near-identical functions because Spent and Received are the same
+ * question asked of opposite halves of the same column, and the drill-down
+ * screen is one screen serving both.
+ *
+ * Rows whose purpose was never established come back as "other" rather than
+ * being dropped: money that exists but is missing from the breakdown makes the
+ * total disagree with the sum of its parts, and the user cannot see why.
+ */
+export async function spendByExpense(
+  range: DateRange,
+  direction: AmountDirection,
+): Promise<ExpenseSlice[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ expense_category: string | null; total: number }>(
+    `SELECT COALESCE(e.expense_category, ?) AS expense_category, SUM(e.amount) AS total
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE en.status != 'deleted'
+       AND e.event_date BETWEEN ? AND ?
+       AND e.amount IS NOT NULL
+       AND e.amount_direction = ?
+       AND e.currency = 'INR'
+     GROUP BY COALESCE(e.expense_category, ?)
+     ORDER BY total DESC`,
+    FALLBACK_EXPENSE,
+    range.start,
+    range.end,
+    direction,
+    FALLBACK_EXPENSE,
+  );
+  return rows.map((row) => ({
+    expenseCategory: (row.expense_category ?? FALLBACK_EXPENSE) as ExpenseCategory,
+    total: row.total,
+  }));
+}
+
+export type ExpenseLine = {
+  id: number;
+  entryId: number;
+  action: string;
+  amount: number;
+  date: LocalDate;
+  entityName: string | null;
+  sourceText: string;
+};
+
+/** Every individual amount behind one slice, newest first. */
+export async function listExpenses(
+  range: DateRange,
+  direction: AmountDirection,
+  expenseCategory: ExpenseCategory,
+): Promise<ExpenseLine[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: number;
+    entry_id: number;
+    action: string;
+    amount: number;
+    event_date: LocalDate;
+    name: string | null;
+    source_text: string;
+  }>(
+    `SELECT e.id, e.entry_id, e.action, e.amount, e.event_date, ent.name, e.source_text
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     LEFT JOIN entities ent ON ent.id = e.entity_id
+     WHERE en.status != 'deleted'
+       AND e.event_date BETWEEN ? AND ?
+       AND e.amount IS NOT NULL
+       AND e.amount_direction = ?
+       AND e.currency = 'INR'
+       AND COALESCE(e.expense_category, ?) = ?
+     ORDER BY e.event_date DESC, e.id DESC`,
+    range.start,
+    range.end,
+    direction,
+    FALLBACK_EXPENSE,
+    expenseCategory,
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    entryId: row.entry_id,
+    action: row.action,
+    amount: row.amount,
+    date: row.event_date,
+    entityName: row.name,
+    sourceText: row.source_text,
+  }));
+}
+
+export type DayMoney = { date: LocalDate; spent: number; received: number };
+
+/**
+ * The month as a ledger rather than a single figure. A month total says how
+ * much went out; this says which days it went out on, which is the question
+ * anyone actually asks of their own spending.
+ *
+ * Only days that saw money. A row of zeroes for every quiet day would bury the
+ * days that matter under the days that did not.
+ */
+export async function moneyByDay(range: DateRange): Promise<DayMoney[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ date: LocalDate; spent: number; received: number }>(
+    `SELECT e.event_date AS date,
+            COALESCE(SUM(CASE WHEN e.amount_direction = 'spent'    THEN e.amount END), 0) AS spent,
+            COALESCE(SUM(CASE WHEN e.amount_direction = 'received' THEN e.amount END), 0) AS received
+     FROM events e
+     JOIN entries en ON en.id = e.entry_id
+     WHERE en.status != 'deleted'
+       AND e.event_date BETWEEN ? AND ?
+       AND e.amount IS NOT NULL
+       AND e.currency = 'INR'
+     GROUP BY e.event_date
+     HAVING spent > 0 OR received > 0
+     ORDER BY e.event_date DESC`,
+    range.start,
+    range.end,
   );
   return rows;
 }
