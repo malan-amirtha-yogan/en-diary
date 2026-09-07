@@ -47,7 +47,7 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
   // apart. One line per launch is worth it.
   console.log(`[db] schema at version ${applied}, code expects ${MIGRATIONS.length}`);
 
-  await repairMissingColumns(db);
+  await repairMissingColumns(db, applied);
 
   if (applied >= MIGRATIONS.length) {
     // The stamp says migrated, so anything missing now is a database whose
@@ -70,10 +70,29 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
           await db.execAsync(MIGRATIONS[index]);
         });
       } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+
+        // A column this migration adds is already there. The migration's
+        // purpose is satisfied, so treating it as fatal strands the database
+        // forever: it cannot go back and un-add the column, and it will fail
+        // on this same statement at every launch. This is not hypothetical -
+        // an over-eager entry in REPAIRABLE_COLUMNS created exactly this
+        // state, and the only way out of it is here.
+        //
+        // Narrow on purpose. Only "duplicate column name" is survivable; any
+        // other failure means the schema is not what this migration expected
+        // and carrying on would build on a guess.
+        if (/duplicate column name/i.test(reason)) {
+          console.warn(
+            `[db] migration ${index + 1} adds a column that already exists; stamping and continuing`,
+          );
+          await db.execAsync(`PRAGMA user_version = ${index + 1};`);
+          continue;
+        }
+
         // SQLite's message alone ("no such column", "syntax error") does not
         // say which migration produced it, and the number is the only thing
         // that makes it findable.
-        const reason = error instanceof Error ? error.message : String(error);
         throw new Error(
           `Migration ${index + 1} of ${MIGRATIONS.length} failed, database left at version ${applied}: ${reason}`,
         );
@@ -107,14 +126,32 @@ async function migrate(db: SQLite.SQLiteDatabase): Promise<void> {
  * This checks the table rather than the number. It is idempotent, it runs
  * before the migration loop, and on a healthy database it does nothing.
  */
-const REPAIRABLE_COLUMNS: { table: string; column: string; definition: string }[] = [
+const REPAIRABLE_COLUMNS: {
+  table: string;
+  column: string;
+  definition: string;
+  /**
+   * The version whose migration adds this column. Repairing is only ever
+   * correct once that migration is supposed to have run: before then the
+   * column is legitimately absent, and adding it early makes the migration
+   * that adds it fail with "duplicate column name" - which is exactly what
+   * happened when expense_category was listed here without this guard. It
+   * broke every screen at once, because a database that cannot finish opening
+   * has no working queries at all.
+   */
+  sinceVersion: number;
+}[] = [
   // Plain TEXT, no CHECK: the CHECK is what did not survive on that device,
   // and the values are enforced in code on every path that writes them.
-  { table: 'events', column: 'amount_direction', definition: 'TEXT' },
+  { table: 'events', column: 'amount_direction', definition: 'TEXT', sinceVersion: 6 },
+  { table: 'events', column: 'expense_category', definition: 'TEXT', sinceVersion: 10 },
 ];
 
-async function repairMissingColumns(db: SQLite.SQLiteDatabase): Promise<void> {
-  for (const { table, column, definition } of REPAIRABLE_COLUMNS) {
+async function repairMissingColumns(db: SQLite.SQLiteDatabase, applied: number): Promise<void> {
+  for (const { table, column, definition, sinceVersion } of REPAIRABLE_COLUMNS) {
+    // Not yet this column's turn. Its own migration will add it in a moment.
+    if (applied < sinceVersion) continue;
+
     const tables = await db.getAllAsync<{ name: string }>(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
       table,
@@ -139,7 +176,7 @@ async function repairMissingColumns(db: SQLite.SQLiteDatabase): Promise<void> {
  * it can say 6 while the schema is at 5; only the table tells the truth.
  */
 const REQUIRED_COLUMNS: Record<string, readonly string[]> = {
-  events: ['amount', 'amount_direction', 'category', 'entry_id'],
+  events: ['amount', 'amount_direction', 'expense_category', 'category', 'entry_id'],
   entries: ['status', 'processing_status', 'suggested_titles'],
 };
 
