@@ -64,9 +64,20 @@ Violating any of these is a bug, not a preference.
 - Backend: FastAPI + Pydantic, deployed on Render. Stateless AI gateway only.
 - AI: Gemini — Flash tier for extraction/routing/answers. Model names live in
   backend env vars, never in the app. **`gemini-2.5-flash` is retired for new
-  API keys** (404 with a pointer to `gemini-3.6-flash`), so extraction runs on
-  `gemini-3.6-flash`. `models.list()` returns 501 on this key, so probe a
-  candidate with a one-word `generate_content` call rather than enumerating.
+  API keys** (404 with a pointer to `gemini-3.6-flash`). `models.list()`
+  returns 501 on this key, so probe a candidate with a one-word
+  `generate_content` call rather than enumerating.
+- Extraction, answering and question understanding all run on
+  `EXTRACTION_MODEL`, currently `gemini-flash-lite-latest`. Chosen on
+  availability, not on quality: `gemini-3.6-flash` and `gemini-flash-latest`
+  (today `gemini-3.8-flash`) answered `503 UNAVAILABLE` on roughly two of
+  every three calls and took 17-70s when they did answer, which the app
+  surfaces as "The model could not process this entry". The lite model
+  answered every call in about 2s. `gemini-pro-latest` is 429 on this key.
+  It is one env var - move back if the flash tier frees up.
+- The model names ending `-latest` are aliases Google repoints without
+  notice, so what runs can change generation with no deploy here. `/health`
+  reports whatever `EXTRACTION_MODEL` says, not what actually served.
 
 Installed: `expo-sqlite`, `date-fns`, `@expo/vector-icons`. Still to add
 when the phase that needs it starts: `expo-secure-store`, `zustand`.

@@ -1,4 +1,4 @@
-PROMPT_VERSION = "extract-v2"
+PROMPT_VERSION = "extract-v3"
 
 SYSTEM_PROMPT = """You turn one day's diary entry into structured facts.
 
@@ -39,6 +39,10 @@ People, places, entities
 Dates
 - Only set event_date when the writer stated a different day ("last Sunday",
   "on the 14th"). If they did not, leave it unspecified.
+- event_date is always YYYY-MM-DD, resolved against the entry date you were
+  given. "on the 14th" is a full date, not the string "14th". Never copy the
+  writer's words into this field - an unresolved date cannot be counted, and
+  the whole point of the field is counting.
 
 Categories
 - Pick exactly one from the allowed list. Use "other" rather than guessing.
