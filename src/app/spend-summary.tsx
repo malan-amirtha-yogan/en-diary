@@ -6,6 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { EmptyState } from '@/components/ui/empty-state';
+import { LoadFailure } from '@/components/ui/load-failure';
 import type { AmountDirection } from '@/constants/categories';
 import { expenseMeta } from '@/constants/expenses';
 import { Radius, Spacing, Typography } from '@/constants/theme';
@@ -39,6 +40,7 @@ export default function SpendSummaryScreen() {
   const [days, setDays] = useState<DayMoney[]>([]);
   const [day, setDay] = useState<LocalDate | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const range = useMemo(() => rangeFor(period), [period]);
 
@@ -95,11 +97,22 @@ export default function SpendSummaryScreen() {
   useEffect(() => {
     let active = true;
     (async () => {
-      const rows = await spendByExpense(shown, direction);
-      if (!active) return;
-      setSlices(rows);
-      setLoaded(true);
-    })().catch((error: unknown) => reportLoadFailure('spend-summary', error));
+      try {
+        const rows = await spendByExpense(shown, direction);
+        if (!active) return;
+        setSlices(rows);
+        setLoadError(null);
+        setLoaded(true);
+      } catch (error) {
+        // A total is a claim about the user's money. A read that failed used
+        // to leave `slices` empty and print a confident ₹0 over the top of it,
+        // which is a number the database never produced - the one thing every
+        // figure in this app is meant to be safe from.
+        if (!active) return;
+        setLoadError(reportLoadFailure('spend-summary', error));
+        setLoaded(true);
+      }
+    })();
     return () => {
       active = false;
     };
@@ -125,7 +138,12 @@ export default function SpendSummaryScreen() {
         <ThemedText type="small" themeColor="textMuted" style={styles.period}>
           {activeDay ? formatLongDate(activeDay) : periodTitle(period)}
         </ThemedText>
-        <ThemedText style={styles.total}>{formatAmount(total) ?? '₹0'}</ThemedText>
+        {/* A dash, not a zero, when the total could not be counted. */}
+        <ThemedText style={styles.total}>
+          {loadError ? '—' : (formatAmount(total) ?? '₹0')}
+        </ThemedText>
+
+        <LoadFailure message={loadError} />
 
         {/* Dates as circles, the month's own numbers. Tapping one narrows the
             total, the icons and the breakdown below to that single day; All
@@ -149,7 +167,7 @@ export default function SpendSummaryScreen() {
           </ScrollView>
         ) : null}
 
-        {loaded && slices.length === 0 ? (
+        {loadError ? null : loaded && slices.length === 0 ? (
           <EmptyState
             icon="wallet-outline"
             title={

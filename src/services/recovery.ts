@@ -2,6 +2,11 @@ import * as SQLite from 'expo-sqlite';
 import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
+// The one import here that runs migrations, used only to checkpoint the WAL
+// and only inside a try - see `checkpointWal`. Nothing on this screen depends
+// on it succeeding.
+import { getDatabase } from '@/db/database';
+
 /**
  * Reads the database without migrating it.
  *
@@ -117,14 +122,57 @@ function walk(directory: Directory, found: string[], depth: number): void {
 }
 
 /**
+ * Folds the write-ahead log back into the database file.
+ *
+ * Every connection runs `PRAGMA journal_mode = WAL`, so recent writes live in
+ * `en-diary.db-wal` until SQLite checkpoints them - by default only once
+ * around a thousand pages have built up. Copying `en-diary.db` on its own
+ * therefore hands over the database as of the last checkpoint, quietly missing
+ * however much has been written since. In the one feature that exists for the
+ * day the data looks lost, a backup silently missing this week's entries is
+ * the worst possible failure.
+ *
+ * Best effort, and it never closes the connection: closing would take the
+ * app's own handle with it on a shared native database. TRUNCATE returns busy
+ * rather than throwing if a reader holds it, which is why the leftover size is
+ * reported instead of assumed to be zero.
+ */
+async function checkpointWal(): Promise<void> {
+  // The live handle first - it is the one holding the WAL open. If migrations
+  // are what is broken, getDatabase() rejects, and a raw handle can still
+  // checkpoint a database it cannot migrate.
+  try {
+    const live = await getDatabase();
+    await live.execAsync('PRAGMA wal_checkpoint(TRUNCATE);');
+    return;
+  } catch {
+    // Fall through to the raw handle.
+  }
+  const raw = await openRaw();
+  await raw.execAsync('PRAGMA wal_checkpoint(TRUNCATE);');
+}
+
+/**
  * Copies the database file itself out through the share sheet. The surest
  * recovery there is: whatever state the schema is in, the rows travel with
  * the file and can be opened by anything that reads SQLite.
  */
-export async function shareDatabaseFile(): Promise<{ shared: boolean; bytes: number }> {
+export async function shareDatabaseFile(): Promise<{
+  shared: boolean;
+  bytes: number;
+  /** Bytes still in the -wal after checkpointing. Anything but 0 is a warning. */
+  unflushedBytes: number;
+}> {
   const source = new File(`${Paths.document.uri.replace(/\/$/, '')}/SQLite/${DATABASE_NAME}`);
   if (!source.exists) {
     throw new Error(`No database file at ${source.uri}`);
+  }
+
+  try {
+    await checkpointWal();
+  } catch {
+    // A copy that might be behind still beats no copy at all - the size
+    // reported below is what says whether it is.
   }
 
   // Copied to cache under a dated name so the share sheet offers something
@@ -133,14 +181,17 @@ export async function shareDatabaseFile(): Promise<{ shared: boolean; bytes: num
   if (copy.exists) copy.delete();
   source.copy(copy);
 
+  const wal = new File(`${source.uri}-wal`);
+  const unflushedBytes = wal.exists ? (wal.size ?? 0) : 0;
+
   if (!(await Sharing.isAvailableAsync())) {
-    return { shared: false, bytes: copy.size ?? 0 };
+    return { shared: false, bytes: copy.size ?? 0, unflushedBytes };
   }
   await Sharing.shareAsync(copy.uri, {
     mimeType: 'application/octet-stream',
     dialogTitle: 'En Diary database',
   });
-  return { shared: true, bytes: copy.size ?? 0 };
+  return { shared: true, bytes: copy.size ?? 0, unflushedBytes };
 }
 
 /**

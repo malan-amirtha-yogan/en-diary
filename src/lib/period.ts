@@ -15,10 +15,19 @@ export const PERIOD_LABEL: Record<Period, string> = {
 };
 
 /**
- * The first day there was anything to count. Used by the headline tiles, which
- * are about the whole diary rather than the chosen month.
+ * A floor for "the whole diary", not the day it began.
+ *
+ * This used to be '2026-09-02', the real first entry, and both callers treated
+ * it as the earliest date that could exist. Nothing enforces that: an entry
+ * can be dated into any past month from the editor, and an import brings
+ * whatever days the file holds. A hard floor meant those entries were counted
+ * by the queries above them and excluded from the range - the headline tiles
+ * under-reported, and the spend strip disappeared entirely for a month before
+ * the floor while its total still showed. Whole-diary ranges start from the
+ * earliest entry there actually is; this is only the backstop for a diary
+ * with none.
  */
-export const APP_START: LocalDate = '2026-09-02';
+export const DIARY_FLOOR: LocalDate = '2000-01-01';
 
 export function isPeriod(value: string | undefined): value is Period {
   return value === 'month' || value === 'previous';
@@ -41,13 +50,18 @@ export function periodTitle(period: Period): string {
  * days money was spent cannot be used to ask "was anything spent on the 3rd",
  * because the 3rd is simply missing.
  *
- * Never earlier than the day the diary began - dates before APP_START could
- * hold nothing - and never past the end of the month, so September stops at
- * the 30th and October starts again at the 1st.
+ * Bounded by today, not by the day the diary began. Clamping to a fixed start
+ * date returned an EMPTY strip for any month before it - the whole month is
+ * earlier than the floor - so Last month showed a total with no days under it
+ * and no way to drill into them, which is reachable now that an entry can be
+ * dated backwards. Today is a real bound: a day that has not happened cannot
+ * have been spent on, and nothing can be dated into it.
  */
-export function datesIn(period: Period): LocalDate[] {
+export function datesIn(period: Period, today: LocalDate = toLocalDate()): LocalDate[] {
   const { start, end } = rangeFor(period);
-  const from = start < APP_START ? APP_START : start;
-  if (from > end) return [];
-  return eachDayOfInterval({ start: fromLocalDate(from), end: fromLocalDate(end) }).map(toLocalDate);
+  const last = end > today ? today : end;
+  if (start > last) return [];
+  return eachDayOfInterval({ start: fromLocalDate(start), end: fromLocalDate(last) }).map(
+    toLocalDate,
+  );
 }

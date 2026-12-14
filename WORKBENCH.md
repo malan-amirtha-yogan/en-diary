@@ -122,10 +122,15 @@ and shows up later as a `401` on the first Summarize. See
 3. When the badge turns ready, open the entry: title, summary, tags and events
    are filled in.
 4. Kill the app and reopen it. Everything is still there.
-5. Settings, Export - the share sheet offers `en-diary-<date>.json`.
-6. Delete an entry, then Settings, Trash - it is listed. Restore it and it is
+5. Settings, Export - the share sheet offers `en-diary-<date>.json`. Open it:
+   it has an `events` array as well as `entries`. Export with no events in it
+   is not a backup, because a restore from it rebuilds nothing.
+6. Settings, Import, and pick that same file back. It should add nothing and
+   say every entry is already here - importing twice must change nothing the
+   second time.
+7. Delete an entry, then Settings, Trash - it is listed. Restore it and it is
    back on Home, with the badge reset to unprocessed.
-7. Ask a question the app cannot answer offline, then Settings, Hard questions
+8. Ask a question the app cannot answer offline, then Settings, Hard questions
    - it is on the list.
 
 If step 3 never completes, work through [Troubleshooting](#troubleshooting).
@@ -239,15 +244,32 @@ Found by review, not yet fixed. Listed so they are not rediscovered as bugs.
 
 | Item | Detail |
 | --- | --- |
-| Backend venv is empty | `backend/.venv` exists but holds no packages. The gateway cannot start until step 3 is run. |
-| venv is on Python 3.14 | `pydantic==2.10.4` has no cp314 wheels, so pip tries to build `pydantic-core` from source and needs Rust. Recreate the venv on 3.12 or 3.13, or unpin pydantic. |
 | `google-genai` is pinned to `0.5.0` | Latest is 2.x. Two majors back, against a `gemini-3.6-flash` model name. `client.models.embed_content` and `result.text` both changed shape since 0.x, so bump and re-verify `backend/app/gemini.py` end to end. https://github.com/googleapis/python-genai |
-| Connection test cannot detect a wrong secret | `/health` carries no `Depends(require_secret)` and `testGateway()` sends no `Authorization` header. |
 | Rate limit collapses to one bucket on Render | `rate_limit.py` reads `request.client.host`; without `--proxy-headers` on the start command every client resolves to the proxy IP. |
 | Gemini calls block the event loop | `app/gemini.py` is synchronous and is awaited from `async def` endpoints, so one in-flight call stalls the whole worker. |
-| No JSON import | Export is one-way. With no sync and no accounts, a lost phone is a total loss. |
-| No reprocess button | `is_user_verified` protects hand-edited events from being overwritten on reprocess, but nothing in the UI triggers one. |
+| No reprocess button | `is_user_verified` protects hand-edited events from being overwritten on reprocess, but nothing in the UI triggers one. Sync only picks up entries that never produced a summary, so a `ready` entry cannot be rebuilt from the UI at all. |
 | Entries stuck `queued` after a kill | `resume()` closes them out as `failed` rather than draining them. Deliberate - the model is only ever called from Summarize - but it means a queued entry needs a second tap. |
+| `dev.mjs` starts uvicorn without `--reload` | A change to a prompt or an endpoint needs `npm start` again before the app sees it. |
+| No retry on a 429 or a 5xx | One attempt, then the reason goes to the log. Gemini answers `503 UNAVAILABLE ... high demand` often enough that this is worth revisiting. |
+
+### Fixed in `fix/audit`
+
+Kept here because each one is a trap that could be walked back into, and every
+one of them is now held by a test.
+
+| Was | Why it happened |
+| --- | --- |
+| Sync reported its own successes as failures | `drain()` returned early when a drain was already running. Right for `enqueue`, wrong for `syncAll`, which awaited it and then read back entries that were still being processed. `drain()` now returns the in-flight promise so a second caller joins it. |
+| Sync could hang forever | `backfillEmbeddings` guarded its loop on a running total instead of per-batch progress, so a full batch that saved nothing re-fetched the same rows and re-sent them for good. |
+| Export was a lossy backup | It wrote entries and no events, so a restore brought back the writing and none of the structure - and the entries still said `ready`, so Insights was empty and Sync agreed there was nothing to do. Export is version 2 and carries events; an import from a file with no events array downgrades `ready` to `idle`. |
+| An import could abort half-finished | `events` has CHECK constraints on `category`, `time_granularity` and `period`, and the parser passed the file's own strings straight to them. One odd value raised a constraint error inside the insert loop, after earlier entries had been written. Everything is narrowed in `parse.ts` now, and `schema.test.ts` replays the migrations and inserts a hostile file for real. |
+| An imported event could be invisible | `event_date` fell through to `''`, which satisfies NOT NULL and matches no `BETWEEN` - migration 008's bug, reintroducible by import. It falls back to the owning entry's date. |
+| One rupee, two answers | Day detail counts a null currency and Insights does not, so an imported amount with no currency showed in one and not the other. An amount always carries `INR`, the same rule `normalize.py` applies. |
+| The recovery backup could be stale | Every connection is WAL, so the `.db` file alone is only current as of the last checkpoint. `shareDatabaseFile` checkpoints first and reports any bytes it could not fold in. |
+| Two events naming one new person failed the entry | Entity resolution ran under `Promise.all`; both missed the look-up and both inserted, and the second hit `UNIQUE (canonical_name, type)`. Resolution is serial and the insert is an upsert. |
+| The whole diary started on 2 September 2026 | A hard-coded date, used as if it were the earliest that could exist. An entry dated earlier - one tap in the editor - was counted by the queries and excluded from the range, so the headline tiles under-reported and the spend strip vanished for earlier months. Read from `MIN(entry_date)` now. |
+| A mistyped amount became ₹0 | `Number('')` is 0, not NaN, so stripping the non-digits from "abc" and checking `isFinite` waved it through. |
+| A failed read looked like an empty diary | Day detail, Review, Trash, Insights and both spend screens logged the error and drew their empty state - or a confident ₹0. They show the real message, and an unknown figure is a dash. |
 
 ---
 
@@ -298,6 +320,39 @@ Do not add a database to the gateway. The phone is the source of truth.
 - Comments explain **why**, never what.
 - User-facing copy is sentence case, with no exclamation marks and no
   "successfully". Errors say what happened and what to do next.
+
+### Rules the audit turned into invariants
+
+Each of these was a real bug before it was a rule. Breaking one does not fail
+the typecheck, so they are written down.
+
+- **A failed read never renders as an empty one.** Catch it, keep the message,
+  show `LoadFailure`. A number that could not be counted is a dash, never a
+  zero - `0` and `₹0` are claims about the user's diary.
+- **A write that might fail is awaited before the UI acts on it.** Optimistic
+  removal plus an unhandled promise is an action that lies about its outcome.
+  This mattered most in Trash, where the whole point is getting an entry back.
+- **Anything crossing into `events` is narrowed first.** The table has CHECK
+  constraints on `category`, `time_granularity` and `period`, and a value that
+  fails one aborts the statement rather than the row. The gateway narrows in
+  `normalize.py`, the importer in `parse.ts`, and both apply the same three
+  time-coherence rules - a granularity is only honoured when the value backing
+  it survived.
+- **An amount always carries `INR`, and a `NULL` direction stays `NULL`.** The
+  currency is a fixed property of the app, not something read from the entry;
+  every money query filters on it, so an amount without one is invisible to
+  half the app. Direction is the opposite: guessing it is the original bug.
+- **Every `event_date` is a real date.** `''` and `'12th'` satisfy NOT NULL and
+  match no range, so the row is counted as saved and appears nowhere.
+- **Two awaits around a look-up-then-insert is a race.** Resolve serially, or
+  make the insert an upsert. Preferably both.
+- **A loop's exit guard measures this pass, not the total so far.** A running
+  total only grows, so it stops being a progress check after the first success.
+- **Export is a real backup or it is not a backup.** It has to round-trip
+  through import without losing events, entities, or the truth about whether an
+  entry has been summarized.
+- **Copying the database file means checkpointing the WAL first.** Otherwise
+  the copy is current as of the last checkpoint and silently misses the rest.
 - The category enum is duplicated in `backend/app/schemas.py` and
   `backend/app/gemini.py`. `src/constants/categories.ts` is the source of truth:
   change it there, then the gateway, then write the migration.

@@ -47,6 +47,14 @@ type Message = {
   sources: AnswerSource[];
   /** Set when the diary needs one tap to know which name was meant. */
   candidates: EntityCandidate[] | null;
+  /**
+   * The question these candidates came from, carried on the message itself.
+   * It used to be read from one `asked` state at tap time, so asking a second
+   * question and then answering the first one's clarification re-ran the
+   * SECOND question against the first one's entity - a wrong answer arrived at
+   * confidently, which is the one kind this app must not produce.
+   */
+  askedText: string | null;
 };
 
 let nextId = 1;
@@ -58,7 +66,6 @@ export default function AskScreen() {
   const field = useRef<TextInput>(null);
 
   const [question, setQuestion] = useState('');
-  const [asked, setAsked] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [thinking, setThinking] = useState(false);
   const [vocabulary, setVocabulary] = useState<SuggestionInput>({ entities: [], tags: [] });
@@ -99,6 +106,7 @@ export default function AskScreen() {
         note: TIER_LABEL[result.answer.tier] ?? null,
         sources: result.answer.sources,
         candidates: null,
+        askedText: null,
       };
     }
     if (result.kind === 'ambiguous') {
@@ -108,6 +116,9 @@ export default function AskScreen() {
         note: null,
         sources: [],
         candidates: result.candidates,
+        // The router hands back the question it could not resolve. Kept here
+        // so the tap answers that one whatever has been asked since.
+        askedText: result.question,
       };
     }
     return {
@@ -116,6 +127,7 @@ export default function AskScreen() {
       note: 'The question was logged, so this kind can be answered later.',
       sources: [],
       candidates: null,
+      askedText: null,
     };
   };
 
@@ -130,6 +142,7 @@ export default function AskScreen() {
         note: null,
         sources: [],
         candidates: null,
+        askedText: null,
       });
     } finally {
       setThinking(false);
@@ -140,8 +153,7 @@ export default function AskScreen() {
     const text = raw.trim();
     if (text.length === 0 || thinking) return;
     setQuestion('');
-    setAsked(text);
-    push({ role: 'you', text, note: null, sources: [], candidates: null });
+    push({ role: 'you', text, note: null, sources: [], candidates: null, askedText: null });
     void run(ask(text));
   };
 
@@ -149,8 +161,16 @@ export default function AskScreen() {
 
   const sendable = question.trim().length > 0 && !thinking;
 
-  const onChoose = (candidate: EntityCandidate) => {
-    push({ role: 'you', text: candidate.name, note: null, sources: [], candidates: null });
+  const onChoose = (asked: string, candidate: EntityCandidate) => {
+    if (thinking) return;
+    push({
+      role: 'you',
+      text: candidate.name,
+      note: null,
+      sources: [],
+      candidates: null,
+      askedText: null,
+    });
     void run(askWithEntity(asked, candidate));
   };
 
@@ -208,12 +228,12 @@ export default function AskScreen() {
                   {message.text}
                 </ThemedText>
 
-                {message.candidates ? (
+                {message.candidates && message.askedText !== null ? (
                   <View style={styles.choices}>
                     {message.candidates.map((candidate) => (
                       <Pressable
                         key={candidate.id}
-                        onPress={() => onChoose(candidate)}
+                        onPress={() => onChoose(message.askedText as string, candidate)}
                         style={({ pressed }) => [
                           styles.choice,
                           {

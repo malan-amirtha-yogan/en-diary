@@ -66,6 +66,44 @@ export async function createEntry(input: {
   return created;
 }
 
+/**
+ * Moves an entry to another day.
+ *
+ * The entry's own date is the easy half. The events are the reason this is a
+ * repository function rather than one UPDATE: an event with no date of its
+ * own is stamped with the entry's date by the gateway, so those events must
+ * follow the entry or the calendar shows the writing on one day and what
+ * happened on another.
+ *
+ * Only the events that match the old date move. An event dated differently
+ * was dated that way because the writer said so - "last Sunday", "on the
+ * 14th" - and dragging it along would overwrite something they wrote.
+ */
+export async function updateEntryDate(id: number, entryDate: LocalDate): Promise<void> {
+  const db = await getDatabase();
+  const current = await db.getFirstAsync<{ entry_date: string }>(
+    'SELECT entry_date FROM entries WHERE id = ?',
+    id,
+  );
+  if (!current || current.entry_date === entryDate) return;
+
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      'UPDATE entries SET entry_date = ?, updated_at = ? WHERE id = ?',
+      entryDate,
+      now,
+      id,
+    );
+    await db.runAsync(
+      'UPDATE events SET event_date = ? WHERE entry_id = ? AND event_date = ?',
+      entryDate,
+      id,
+      current.entry_date,
+    );
+  });
+}
+
 export async function updateEntryText(id: number, rawText: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync(
@@ -155,10 +193,14 @@ export async function listDeletedEntries(): Promise<Entry[]> {
  * `processing_status` at `ready` would claim a structure that no longer
  * exists. It goes back to `idle` and a Summarize rebuilds it. The title and
  * summary live on this row, survived the delete, and are kept.
+ *
+ * Returns whether a row actually moved. The guard on `status = 'deleted'`
+ * means a stale id updates nothing, and the caller was reporting success
+ * either way - so Trash showed the entry as restored when it had not been.
  */
-export async function restoreEntry(id: number): Promise<void> {
+export async function restoreEntry(id: number): Promise<boolean> {
   const db = await getDatabase();
-  await db.runAsync(
+  const result = await db.runAsync(
     `UPDATE entries
      SET status = 'saved',
          processing_status = 'idle',
@@ -169,6 +211,7 @@ export async function restoreEntry(id: number): Promise<void> {
     new Date().toISOString(),
     id,
   );
+  return result.changes > 0;
 }
 
 /**
@@ -192,13 +235,27 @@ export async function purgeDeletedEntries(): Promise<number> {
  * Every entry's identity as the importer sees it: the day plus the text. Two
  * databases share no ids - the file's ids belong to the database it came from
  * - so this is what says "I already have this one".
+ *
+ * Split by whether the entry is in the trash. Both still count as present, so
+ * neither is imported again - re-adding an entry the user deliberately deleted
+ * would be the import undoing a decision. But they are not the same thing to
+ * say: one is "already here", and the other is "here, in the trash", which is
+ * the difference between an import that did nothing and an import that did
+ * nothing YOU CAN SEE. Reported as one number, the recovery case read as
+ * everything being fine while the screen stayed empty.
  */
-export async function listEntryKeys(): Promise<Set<string>> {
+export async function listEntryKeys(): Promise<{ live: Set<string>; deleted: Set<string> }> {
   const db = await getDatabase();
-  const rows = await db.getAllAsync<{ entry_date: string; raw_text: string }>(
-    'SELECT entry_date, raw_text FROM entries',
+  const rows = await db.getAllAsync<{ entry_date: string; raw_text: string; status: string }>(
+    'SELECT entry_date, raw_text, status FROM entries',
   );
-  return new Set(rows.map((row) => `${row.entry_date} ${row.raw_text.trim()}`));
+  const live = new Set<string>();
+  const deleted = new Set<string>();
+  for (const row of rows) {
+    const key = `${row.entry_date} ${row.raw_text.trim()}`;
+    (row.status === 'deleted' ? deleted : live).add(key);
+  }
+  return { live, deleted };
 }
 
 /**
@@ -257,6 +314,22 @@ export async function listEntriesInRange(
   return rows.map(toEntry);
 }
 
+/**
+ * The oldest day the diary has anything on, or null when it has nothing.
+ *
+ * "The whole diary" was a range starting at a hard-coded constant, which is
+ * only the earliest date that exists until it isn't: the editor can date an
+ * entry into any past month and an import carries whatever days the file
+ * holds. Asked of the table, this cannot drift.
+ */
+export async function earliestEntryDate(): Promise<LocalDate | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ earliest: string | null }>(
+    `SELECT MIN(entry_date) AS earliest FROM entries WHERE status != 'deleted'`,
+  );
+  return row?.earliest ?? null;
+}
+
 /** Every distinct day that still has an entry, newest first. Feeds the streak. */
 export async function listEntryDates(): Promise<LocalDate[]> {
   const db = await getDatabase();
@@ -300,6 +373,36 @@ export async function incrementProcessingAttempts(id: number): Promise<number> {
     id,
   );
   return row?.processing_attempts ?? 0;
+}
+
+/**
+ * Everything that has never produced a summary, oldest first.
+ *
+ * `ready` is the only status that means the work is done; `idle` is an entry
+ * that was written and never summarized, and `failed` is one whose single
+ * attempt did not land. Both are things Sync exists to catch up, and until
+ * they do they are invisible to Insights, to semantic search and to any
+ * question that leans on events - so a diary can look empty of patterns
+ * while being full of writing.
+ */
+export async function listUnsummarizedEntries(): Promise<Entry[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<EntryRow>(
+    `SELECT ${SELECT_COLUMNS} FROM entries
+     WHERE status != 'deleted' AND processing_status IN ('idle', 'failed')
+     ORDER BY created_at ASC`,
+  );
+  return rows.map(toEntry);
+}
+
+/** How many entries Sync would have work to do on. */
+export async function countUnsummarizedEntries(): Promise<number> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM entries
+     WHERE status != 'deleted' AND processing_status IN ('idle', 'failed')`,
+  );
+  return row?.total ?? 0;
 }
 
 /** Oldest first: the queue is serial and should drain in the order asked. */

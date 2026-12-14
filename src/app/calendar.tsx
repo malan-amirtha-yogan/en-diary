@@ -28,7 +28,7 @@ import { listEntriesInRange } from '@/db/repositories/entries';
 import { listDayCategories, type DayCategory } from '@/db/repositories/insights';
 import { useProcessingTick } from '@/hooks/use-processing';
 import { useTheme } from '@/hooks/use-theme';
-import { toLocalDate } from '@/lib/date';
+import { isFutureDate, toLocalDate } from '@/lib/date';
 import { reportLoadFailure } from '@/lib/load';
 import type { Entry } from '@/types/entry';
 
@@ -64,6 +64,8 @@ export default function CalendarScreen() {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [dayCategories, setDayCategories] = useState<DayCategory[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const today = toLocalDate();
 
   const range = useMemo(() => rangeFor(period, anchor), [period, anchor]);
 
@@ -117,8 +119,13 @@ export default function CalendarScreen() {
     return CATEGORIES.filter((category) => present.has(category));
   }, [dayCategories]);
 
-  const openWriteFor = (date: string) =>
+  // Long-press writes an entry dated to that day, which is the other way a
+  // future-dated entry could be created. The grid draws those days faint and
+  // does not fire for them; this refuses in case one ever gets through.
+  const openWriteFor = (date: string) => {
+    if (isFutureDate(date)) return;
     router.push({ pathname: '/write', params: { date } });
+  };
 
   return (
     <SafeAreaView style={[styles.container, { backgroundColor: theme.background }]}>
@@ -153,6 +160,9 @@ export default function CalendarScreen() {
               anchor={period === 'week' ? range.start : anchor}
               markedDates={markedDates}
               categoryByDate={categoryByDate}
+              // No entry can exist on a day that has not happened, and
+              // long-pressing one would have created a future-dated entry.
+              maxDate={today}
               onSelectDay={(date) => {
                 const match = entries.find((entry) => entry.entryDate === date);
                 if (match) router.push({ pathname: '/day/[id]', params: { id: String(match.id) } });

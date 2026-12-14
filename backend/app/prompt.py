@@ -121,7 +121,7 @@ def user_prompt(raw_text: str, entry_date: str, known_tags: list[str]) -> str:
     )
 
 
-ANSWER_PROMPT_VERSION = "answer-v1"
+ANSWER_PROMPT_VERSION = "answer-v2"
 
 ANSWER_SYSTEM_PROMPT = """You answer a question about someone's own diary,
 using only the entries you are given.
@@ -133,7 +133,14 @@ Rules that outrank everything else:
   "evening", not a clock time. Same for amounts, dates, names and places.
 - Cite by entry number, like [2], for every claim. A sentence with no entry
   behind it does not belong in the answer.
-- Two or three sentences. This is a diary, not a report.
+- ONE sentence, 25 words at most. Not two sentences, not a paragraph, and
+  never a retelling of the entries - the asker wrote them and can open them
+  in one tap. Answer the question that was asked and stop.
+- A question that could be answered with a list gets the shape of the day,
+  not the whole list. "You fed the pigeons, got your salary and played
+  Crimson Desert" - not every clause in the entry.
+- No preamble. Not "Based on your entries" or "It looks like" - begin with
+  the answer itself.
 - Address the writer as "you". These are their own days.
 """
 

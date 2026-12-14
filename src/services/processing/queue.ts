@@ -3,19 +3,25 @@ import {
   clearProcessingQueue,
   incrementProcessingAttempts,
   listQueuedEntries,
+  listUnsummarizedEntries,
   failAbandonedEntries,
   setProcessingStatus,
 } from '@/db/repositories/entries';
 import { replaceEventsForEntry } from '@/db/repositories/events';
 import { appendProcessingLog } from '@/db/repositories/processing-log';
 import { listTagNames, setEntryTags } from '@/db/repositories/tags';
-import { embedEntry } from '@/services/ai/embeddings';
+import { backfillEmbeddings, embedEntry } from '@/services/ai/embeddings';
 import { createBackendExtractor } from '@/services/ai/extraction';
 import { ExtractionError, type Extractor } from '@/types/extraction';
 import type { Entry } from '@/types/entry';
 
 let extractor: Extractor = createBackendExtractor();
-let draining = false;
+/**
+ * The drain currently running, or null. A promise rather than a boolean so a
+ * second caller can WAIT for it instead of being told "busy" and walking away
+ * - see `drain`.
+ */
+let draining: Promise<void> | null = null;
 /** Bumped by clearQueue, so an in-flight entry knows its result is unwanted. */
 let generation = 0;
 
@@ -84,21 +90,100 @@ export async function clearQueue(): Promise<number> {
   return cleared;
 }
 
-/** Serial on purpose: one entry at a time, in the order they were asked for. */
-export async function drain(): Promise<void> {
-  if (draining) return;
-  draining = true;
+export type SyncOutcome = {
+  /** Entries that had no summary when Sync started. */
+  attempted: number;
+  summarized: number;
+  failed: number;
+  /** Entries that gained a search vector, including ones already summarized. */
+  embedded: number;
+  /** Set when embedding could not run. The summaries are still saved. */
+  embedError: string | null;
+};
 
+/**
+ * One action that brings the whole diary up to date.
+ *
+ * Summarizing was per-entry and manual, which left the derived half of the
+ * app quietly incomplete: an entry with no summary has no events, so it is
+ * absent from Insights, from anything the tier-1 parser counts, and - with no
+ * vector - from semantic search too. The writing was all there; everything
+ * built on top of it was not, and nothing said so.
+ *
+ * Order matters. Summaries first, embeddings second: an entry is embedded
+ * from its cleaned text, which only exists once it has been summarized, so
+ * running them the other way round would embed the raw text and then leave
+ * the better version unindexed.
+ */
+export async function syncAll(): Promise<SyncOutcome> {
+  const pending = await listUnsummarizedEntries();
+
+  for (const entry of pending) {
+    // Straight to 'queued' rather than through enqueue(): that fires its own
+    // unawaited drain per entry, and this needs one drain it can wait for.
+    await setProcessingStatus(entry.id, 'queued');
+  }
+  if (pending.length > 0) notify();
+
+  await drain();
+
+  // Which of them are still not ready. Read back rather than counted from
+  // processOne, because clearQueue may have dropped some mid-flight.
+  //
+  // Asked as "still unsummarized" rather than "still in the queue": after the
+  // drain an entry is ready, failed, or - if the queue was cleared under it -
+  // idle, and only the first of those is done. Counting queue membership
+  // instead let a cleared entry pass as summarized.
+  const stillWaiting = await listUnsummarizedEntries();
+  const waitingIds = new Set(stillWaiting.map((entry) => entry.id));
+  const failed = pending.filter((entry) => waitingIds.has(entry.id)).length;
+
+  let embedded = 0;
+  let embedError: string | null = null;
   try {
-    for (;;) {
-      const [next] = await listQueuedEntries();
-      if (!next) break;
+    embedded = await backfillEmbeddings();
+  } catch (error) {
+    // Not a failure of the sync. Every summary is saved; the entries are just
+    // invisible to semantic search until this runs again.
+    embedError = error instanceof Error ? error.message : String(error);
+  }
 
-      const shouldContinue = await processOne(next);
-      if (!shouldContinue) break;
-    }
-  } finally {
-    draining = false;
+  notify();
+  return {
+    attempted: pending.length,
+    summarized: pending.length - failed,
+    failed,
+    embedded,
+    embedError,
+  };
+}
+
+/**
+ * Serial on purpose: one entry at a time, in the order they were asked for.
+ *
+ * A call made while a drain is already running JOINS it rather than returning
+ * straight away. Returning was right for `enqueue`, whose entry the running
+ * loop picks up on its next pass - but `syncAll` awaits this and then reads
+ * back what is left over, so a no-op meant it looked at entries that were
+ * still being processed and reported every one of them as a failure. Pressing
+ * Summarize and then Sync was enough to see it.
+ */
+export function drain(): Promise<void> {
+  if (!draining) {
+    draining = runDrain().finally(() => {
+      draining = null;
+    });
+  }
+  return draining;
+}
+
+async function runDrain(): Promise<void> {
+  for (;;) {
+    const [next] = await listQueuedEntries();
+    if (!next) break;
+
+    const shouldContinue = await processOne(next);
+    if (!shouldContinue) break;
   }
 }
 

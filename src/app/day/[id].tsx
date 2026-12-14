@@ -9,6 +9,7 @@ import { ExpenseSummary } from '@/components/diary/expense-summary';
 import { StatusBadge } from '@/components/diary/status-badge';
 import { TagPill } from '@/components/diary/tag-pill';
 import { ThemedText } from '@/components/themed-text';
+import { LoadFailure } from '@/components/ui/load-failure';
 import { Radius, Spacing, Typography } from '@/constants/theme';
 import { deleteEntry, getEntryById } from '@/db/repositories/entries';
 import { listEventsForEntry, type EventRecord } from '@/db/repositories/events';
@@ -30,6 +31,7 @@ export default function DayDetailScreen() {
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useFocusEffect(
     useCallback(() => {
@@ -39,17 +41,29 @@ export default function DayDetailScreen() {
       void tick;
 
       (async () => {
-        const [found, foundEvents, foundTags] = await Promise.all([
-          getEntryById(entryId),
-          listEventsForEntry(entryId),
-          listTagsForEntry(entryId),
-        ]);
-        if (!active) return;
-        setEntry(found && found.status !== 'deleted' ? found : null);
-        setEvents(foundEvents);
-        setTags(foundTags);
-        setLoaded(true);
-      })().catch((error: unknown) => reportLoadFailure('day', error));
+        try {
+          const [found, foundEvents, foundTags] = await Promise.all([
+            getEntryById(entryId),
+            listEventsForEntry(entryId),
+            listTagsForEntry(entryId),
+          ]);
+          if (!active) return;
+          setEntry(found && found.status !== 'deleted' ? found : null);
+          setEvents(foundEvents);
+          setTags(foundTags);
+          setLoadError(null);
+          setLoaded(true);
+        } catch (error) {
+          // The catch used to sit on the promise and only log. `loaded` never
+          // became true, so an unreadable entry drew a header with nothing
+          // under it and stayed that way - no message, no route out. An entry
+          // that could not be read must not look like an entry that is gone,
+          // and neither may look like a hung screen.
+          if (!active) return;
+          setLoadError(reportLoadFailure('day', error));
+          setLoaded(true);
+        }
+      })();
 
       return () => {
         active = false;
@@ -79,7 +93,11 @@ export default function DayDetailScreen() {
             <MaterialCommunityIcons name="arrow-left" size={22} color={theme.text} />
           </Pressable>
         </View>
-        {loaded ? (
+        {loadError ? (
+          <View style={styles.failure}>
+            <LoadFailure message={loadError} />
+          </View>
+        ) : loaded ? (
           <View style={styles.missing}>
             <ThemedText type="smallBold">Entry not found</ThemedText>
             <ThemedText type="small" themeColor="textSecondary">
@@ -206,4 +224,5 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
   },
   missing: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: Spacing.one },
+  failure: { paddingHorizontal: Spacing.four },
 });
