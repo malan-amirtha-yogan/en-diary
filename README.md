@@ -7,6 +7,11 @@ entries, with a link back to the source entry.
 
 It is a personal temporal knowledge base, not a chatbot.
 
+<p align="center">
+  <img src="docs/en-diary-promo.webp" width="640" alt="En Diary promo: write a paragraph with @mentions, see the day summarised with money spent and people met, browse the month, ask questions answered from your own entries, and keep every entry as a plain Markdown file">
+</p>
+<p align="center"><sub>The web version, <a href="https://github.com/RavanaYogan/nyabagam">Nyabagam</a>, shown with made-up entries.</sub></p>
+
 ---
 
 ## Ownership and terms
